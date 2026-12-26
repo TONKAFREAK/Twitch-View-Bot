@@ -1,2 +1,4 @@
 /node_modules
 /chromedriver.log
+
+/config.json

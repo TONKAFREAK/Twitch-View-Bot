@@ -48,14 +48,17 @@ function promptQuestion() {
     });
 }
 
-function printSummary(sessions, streamer) {
+function printSummary(sessions, streamer, twitchViewerCount) {
     const counts = summarizeSessions(sessions);
     console.log(`\nLatest checks for ${streamer}: ${counts.total} attempted | ${counts.playing} playing | ${counts.unverified} unverified | ${counts.blocked} blocked | ${counts.failed} failed`);
-    console.log('Playing means observed video playback. Twitch-counted viewers: unknown.');
+    console.log('Playing means Twitch video advanced across samples. Check Twitch analytics for counted viewers.');
+    if (Number.isFinite(twitchViewerCount)) {
+        console.log(`Twitch reports ${twitchViewerCount} live viewer(s) for this channel (updates about every 30 seconds).`);
+    }
 }
 
-function promptExit(sessions, streamer) {
-    printSummary(sessions, streamer);
+function promptExit(sessions, streamer, twitchViewerCount) {
+    printSummary(sessions, streamer, twitchViewerCount);
     if (sessions.some((session) => session.submitted)) {
         console.log('Rechecking playback after each 30-second monitoring pause.');
         console.log(chalk.redBright('Press CTRL + C to close the browser and exit.'));

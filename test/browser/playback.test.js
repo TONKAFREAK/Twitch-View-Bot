@@ -4,22 +4,32 @@ const http = require('node:http');
 const setupDriver = require('../../src/setupDriver');
 const { checkPlayback, samplePlayback } = require('../../src/playback');
 const { openSession, refreshSession } = require('../../src/sessions');
-const { preventAutoplay, clickPlayButton } = require('../../src/playButton');
+const { clickPlayButton, acceptContentGate } = require('../../src/playButton');
 
 let driver;
 let server;
 let origin;
 const channel = 'fixture_channel';
+const quickCheck = (browser, target) => checkPlayback(browser, target, { timeoutMs: 800, pollMs: 100 });
+const noPlayFallback = async () => ({ clicked: false, status: 'unverified', reason: 'No visible, enabled Play button found' });
 
-function playerPage({ target = channel, notice = '', broken = false, button = true, covered = false } = {}) {
+function playerPage({ target = channel, notice = '', broken = false, button = true, covered = false, gate = false } = {}) {
     return `<!doctype html><link rel="canonical" href="https://www.twitch.tv/${target}">
         ${notice}<div data-a-target="video-player"><video muted autoplay width="320" height="180"></video>
-        ${button ? '<button data-a-target="player-play-pause-button" aria-label="Play">Play</button>' : ''}</div>
+        ${button ? '<button data-a-target="player-play-pause-button" aria-label="Play">Play</button>' : ''}
+        ${gate ? '<button data-a-target="content-classification-gate-overlay-start-watching-button">Start Watching</button>' : ''}</div>
         ${covered ? '<div style="position:fixed;inset:0;background:white;z-index:999">Covered</div>' : ''}
         <script>
         const video = document.querySelector('video');
         const button = document.querySelector('button');
         window.playClicks = 0;
+        window.gateClicks = 0;
+        const gateButton = document.querySelector('[data-a-target="content-classification-gate-overlay-start-watching-button"]');
+        gateButton?.addEventListener('click', (event) => {
+            window.gateClicks++;
+            window.gateTrusted = event.isTrusted;
+            gateButton.remove();
+        });
         button?.addEventListener('click', (event) => {
             window.playClicks++;
             window.clickTrusted = event.isTrusted;
@@ -54,6 +64,7 @@ before(async () => {
             case '/ad': return res.end(playerPage({ notice: '<div data-a-target="video-ad-label">Advertisement</div>' }));
             case '/broken': return res.end(playerPage({ broken: true }));
             case '/no-button': return res.end(playerPage({ button: false }));
+            case '/gate': return res.end(playerPage({ gate: true }));
             case '/covered': return res.end(playerPage({ covered: true }));
             case '/framed': return res.end(`<iframe width="640" height="360" src="http://localhost:${server.address().port}/player"></iframe>`);
             case '/proxy': return res.end('<form action="/player"><input id="url" name="url" type="url"></form>');
@@ -106,73 +117,85 @@ test('advertisements, challenges, and broken media do not pass', async () => {
 });
 
 test('successful form submission without a player remains unverified', async () => {
-    const session = await openSession(driver, { id: 1, proxySite: `${origin}/empty-proxy`, channel },
-        (browser, target) => checkPlayback(browser, target, { timeoutMs: 300, pollMs: 100 }),
-        (browser, target) => clickPlayButton(browser, target, { timeoutMs: 300, pollMs: 100 }));
+    const session = await openSession(driver, { id: 1, proxySite: `${origin}/empty-proxy`, channel, playbackUrl: `${origin}/submitted` }, quickCheck, noPlayFallback);
     assert.equal(session.submitted, true);
     assert.equal(session.status, 'unverified');
 });
 
-test('form → channel → playback → paused → closed tab updates the same session', async () => {
-    const session = await openSession(driver, { id: 2, proxySite: `${origin}/proxy`, channel });
+test('content classification Start Watching gate is dismissed with a trusted click', async () => {
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${origin}/gate`);
+    assert.equal((await checkPlayback(driver, channel, { timeoutMs: 5000, pollMs: 200 })).status, 'playing');
+    assert.equal(await acceptContentGate(driver), true);
+    assert.equal(await driver.executeScript('return window.gateClicks'), 1);
+    assert.equal(await driver.executeScript('return window.gateTrusted'), true);
+    assert.equal(await acceptContentGate(driver), false);
+    assert.equal(await driver.executeScript("return !!document.querySelector('[data-a-target=\"content-classification-gate-overlay-start-watching-button\"]')"), false);
+});
+
+test('autoplay is verified without clicking Play and preserves a proxy-style URL', async () => {
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${origin}/player`);
+    assert.equal((await checkPlayback(driver, channel, { timeoutMs: 6000, pollMs: 200 })).status, 'playing');
+    assert.equal(await driver.executeScript('return window.playClicks'), 0);
+});
+
+test('form → channel → autoplay playback → paused → closed tab updates the same session', async () => {
+    const session = await openSession(driver, { id: 2, proxySite: `${origin}/proxy`, channel, playbackUrl: `${origin}/player` },
+        (browser, target) => checkPlayback(browser, target, { timeoutMs: 6000, pollMs: 200 }),
+        noPlayFallback);
     assert.equal(session.status, 'playing');
-    assert.equal(session.playClicked, true);
-    assert.equal(await driver.executeScript('return window.playClicks'), 1);
-    assert.equal(await driver.executeScript('return window.clickTrusted'), true);
+    assert.equal(session.playClicked, false);
+    assert.equal(await driver.executeScript('return window.playClicks'), 0);
     await driver.executeScript("document.querySelector('video').pause()");
     await refreshSession(driver, session, channel,
-        (browser, target) => checkPlayback(browser, target, { timeoutMs: 300, pollMs: 100 }));
+        (browser, target) => checkPlayback(browser, target, { timeoutMs: 900, pollMs: 100 }),
+        noPlayFallback);
     assert.equal(session.status, 'unverified');
-    assert.equal(await driver.executeScript('return window.playClicks'), 1);
+    assert.match(session.reason, /paused|Play button/i);
+    assert.equal(await driver.executeScript('return window.playClicks'), 0);
     await driver.close();
     await refreshSession(driver, session, channel);
     assert.equal(session.status, 'failed');
     await driver.switchTo().window((await driver.getAllWindowHandles())[0]);
 });
 
-async function guardedPage(route) {
-    await driver.switchTo().newWindow('tab');
-    await preventAutoplay(driver);
-    await driver.get(`${origin}/${route}`);
-}
-
-test('autoplay stays paused until a real Play button click starts the player', async () => {
-    await guardedPage('player');
-    assert.equal(await driver.executeScript("return document.querySelector('video').paused"), true);
-    assert.equal(await driver.executeScript("return document.querySelector('video').autoplay"), false);
-    assert.equal(await driver.executeScript('return window.playClicks'), 0);
-    const result = await clickPlayButton(driver, channel, { timeoutMs: 3000, pollMs: 100 });
-    assert.equal(result.clicked, true);
+test('monitoring resumes a paused player through a trusted Play button click', async () => {
+    const session = await openSession(driver, { id: 3, proxySite: `${origin}/proxy`, channel, playbackUrl: `${origin}/player` },
+        (browser, target) => checkPlayback(browser, target, { timeoutMs: 6000, pollMs: 200 }),
+        noPlayFallback);
+    assert.equal(session.status, 'playing');
+    await driver.executeScript("document.querySelector('video').pause()");
+    await refreshSession(driver, session, channel,
+        (browser, target) => checkPlayback(browser, target, { timeoutMs: 6000, pollMs: 200 }));
+    assert.equal(session.playClicked, true);
+    assert.equal(session.status, 'playing');
     assert.equal(await driver.executeScript('return window.playClicks'), 1);
     assert.equal(await driver.executeScript('return window.clickTrusted'), true);
-    assert.equal((await checkPlayback(driver, channel, { timeoutMs: 6000 })).status, 'playing');
 });
 
-test('a synthetic page click cannot release the autoplay guard', async () => {
-    await guardedPage('player');
-    await driver.executeScript("document.querySelector('button').click()");
-    assert.equal(await driver.executeScript('return window.clickTrusted'), false);
-    assert.equal(await driver.executeScript('return window.__manualPlayback.clicked'), false);
-    assert.equal(await driver.executeScript("return document.querySelector('video').paused"), true);
-});
-
-test('block autoplay and click Play inside a cross-origin player frame', async () => {
-    await guardedPage('framed');
+test('Play fallback works inside a cross-origin player frame', async () => {
+    await driver.switchTo().newWindow('tab');
+    await driver.get(`${origin}/framed`);
+    assert.equal((await checkPlayback(driver, channel, { timeoutMs: 6000, pollMs: 200 })).status, 'playing');
     await driver.switchTo().frame(0);
-    assert.equal(await driver.executeScript("return document.querySelector('video').paused"), true);
+    await driver.executeScript("document.querySelector('video').pause()");
     await driver.switchTo().defaultContent();
-    assert.equal((await clickPlayButton(driver, channel, { timeoutMs: 3000, pollMs: 100 })).clicked, true);
+    const result = await clickPlayButton(driver, channel, { timeoutMs: 4000, pollMs: 100 });
+    assert.equal(result.clicked, true);
     assert.equal(await driver.executeScript('return location.pathname'), '/framed');
-    assert.equal((await checkPlayback(driver, channel, { timeoutMs: 6000 })).status, 'playing');
+    assert.equal((await checkPlayback(driver, channel, { timeoutMs: 6000, pollMs: 200 })).status, 'playing');
 });
 
 test('missing, covered, or wrong-channel Play buttons never trigger playback', async () => {
     for (const [route, expected] of [['no-button', 'unverified'], ['covered', 'blocked'], ['wrong-channel', 'unverified']]) {
-        await guardedPage(route);
-        const result = await clickPlayButton(driver, channel, { timeoutMs: 400, pollMs: 100 });
+        await driver.get(`${origin}/${route}`);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        await driver.executeScript("document.querySelector('video')?.pause()");
+        const result = await clickPlayButton(driver, channel, { timeoutMs: 700, pollMs: 100 });
         assert.equal(result.clicked, false, route);
         assert.equal(result.status, expected, route);
-        assert.equal(await driver.executeScript("return document.querySelector('video').paused"), true, route);
+        assert.equal(await driver.executeScript("return document.querySelector('video')?.paused ?? true"), true, route);
         assert.equal(await driver.executeScript('return window.playClicks'), 0, route);
     }
 });

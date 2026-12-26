@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Twitch view bot</title>
+    <script>
+        (function () {
+            try {
+                var pref = localStorage.getItem('viewbot-theme') || 'system';
+                var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+                document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+                document.documentElement.dataset.themePref = pref;
+            } catch (e) {
+                document.documentElement.dataset.theme = 'light';
+                document.documentElement.dataset.themePref = 'system';
+            }
+        })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/tokens.css">
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="topbar">
+        <div class="brand" aria-label="Twitch view bot">
+            <span class="brand-mark" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="5" width="18" height="13" rx="2.5"></rect>
+                    <path d="M8 21h8"></path>
+                    <path d="M10.5 9.2 15 11.5l-4.5 2.3V9.2Z" fill="currentColor" stroke="none"></path>
+                </svg>
+            </span>
+            <span class="brand-name">Twitch view bot</span>
+        </div>
+
+        <nav class="tabs" id="main-tabs" role="tablist" aria-label="Views">
+            <span class="tab-thumb" id="tab-thumb" aria-hidden="true"></span>
+            <button class="tab" role="tab" id="tab-sessions" data-view="sessions" aria-selected="true" aria-controls="view-sessions">Sessions</button>
+            <button class="tab" role="tab" id="tab-settings" data-view="settings" aria-selected="false" aria-controls="view-settings" tabindex="-1">Settings</button>
+        </nav>
+
+        <div class="bar-right">
+            <div class="theme-switch" id="theme-switch" role="group" aria-label="Theme">
+                <button class="theme-btn" data-theme-pref="light" aria-label="Light theme" data-tip="Light theme">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
+                </button>
+                <button class="theme-btn" data-theme-pref="dark" aria-label="Dark theme" data-tip="Dark theme">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.5 8.5 0 1 0 20.5 14.2Z"></path></svg>
+                </button>
+                <button class="theme-btn" data-theme-pref="system" aria-label="Match device theme" data-tip="Match device theme">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path></svg>
+                </button>
+            </div>
+            <button class="icon-btn" id="help-button" aria-label="Help and counting rules" data-tip="Help and counting rules">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M9.6 9.2a2.5 2.5 0 1 1 3.7 2.2c-.8.5-1.3 1-1.3 2"></path><circle cx="12" cy="17" r="0.8" fill="currentColor" stroke="none"></circle></svg>
+            </button>
+        </div>
+    </header>
+
+    <main id="main" tabindex="-1">
+        <section id="view-sessions" class="view" role="tabpanel" aria-labelledby="tab-sessions">
+            <div id="onboarding" class="onboarding" hidden>
+                <div class="onboarding-card">
+                    <span class="onboarding-mark" aria-hidden="true">
+                        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="5" width="18" height="13" rx="2.5"></rect>
+                            <path d="M8 21h8"></path>
+                            <path d="M10.5 9.2 15 11.5l-4.5 2.3V9.2Z" fill="currentColor" stroke="none"></path>
+                        </svg>
+                    </span>
+                    <h1 class="display onboarding-title">Watch a channel as a real viewer.</h1>
+                    <p class="onboarding-lead" id="onboarding-lead">Sessions submit the channel through a web proxy, then play the real Twitch stream so Twitch counts them like any other viewer.</p>
+                    <form id="onboarding-channel-form" class="onboarding-form">
+                        <label class="field-label" for="onboarding-channel">Channel name</label>
+                        <input class="field field-lg" id="onboarding-channel" name="channel" type="text" placeholder="e.g. shroud" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+                        <button class="btn filled btn-lg" id="onboarding-next" type="submit">Continue</button>
+                    </form>
+                    <form id="onboarding-count-form" class="onboarding-form" hidden>
+                        <p class="onboarding-step" id="onboarding-step-text"></p>
+                        <label class="field-label" for="onboarding-count">How many sessions should start?</label>
+                        <input class="field field-lg prices" id="onboarding-count" name="count" type="number" min="0" max="1000" step="1" value="1" inputmode="numeric">
+                        <div class="onboarding-actions">
+                            <button class="btn plain btn-lg" id="onboarding-back" type="button">Back</button>
+                            <button class="btn filled btn-lg" id="onboarding-start" type="submit">Start sessions</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+
+            <div id="dashboard" hidden>
+                <div class="page-head">
+                    <div class="page-head-main">
+                        <p class="pane-label" id="channel-label">Now watching</p>
+                        <div class="viewer-line">
+                            <span class="display viewer-number prices" id="viewer-number" aria-live="off">–</span>
+                            <div class="viewer-copy">
+                                <h1 class="display channel-title" id="channel-title">–</h1>
+                                <p class="viewer-source" id="viewer-source">Twitch viewer count, from PubSub.</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="page-head-actions">
+                        <button class="btn filled" id="open-add" type="button">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+                            <span>Add sessions</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="desk-frame">
+                    <section class="pane sessions-pane" aria-labelledby="sessions-pane-title">
+                        <div class="pane-head">
+                            <h2 class="pane-title" id="sessions-pane-title">Sessions <span class="pane-count prices" id="session-count">0</span></h2>
+                            <span class="pane-note" id="sessions-note"></span>
+                        </div>
+                        <div class="session-table-wrap" id="session-table-wrap">
+                            <div class="session-table" id="session-table" role="table" aria-label="Browser sessions">
+                                <div class="session-head" role="row">
+                                    <span role="columnheader">Session</span>
+                                    <span role="columnheader">Status</span>
+                                    <span role="columnheader">Quality</span>
+                                    <span role="columnheader">Audio</span>
+                                    <span role="columnheader">Watched</span>
+                                    <span role="columnheader">Frames</span>
+                                    <span role="columnheader">Proxy</span>
+                                    <span role="columnheader">State</span>
+                                </div>
+                                <div class="session-rows" id="session-rows" role="rowgroup"></div>
+                                <div class="row-highlight" id="row-highlight" aria-hidden="true"></div>
+                            </div>
+                        </div>
+                        <div class="empty-state" id="sessions-empty" hidden>
+                            <p class="empty-title">No sessions are watching yet.</p>
+                            <p class="empty-copy">Add sessions to start watching this channel. Each one opens its own browser tab and keeps real playback running so Twitch counts it.</p>
+                            <button class="btn filled" id="empty-add" type="button">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+                                <span>Add sessions</span>
+                            </button>
+                        </div>
+                    </section>
+
+                    <aside class="side-column">
+                        <section class="pane detail-pane" aria-labelledby="detail-title" id="detail-pane">
+                            <div class="pane-head">
+                                <h2 class="pane-title" id="detail-title">Session</h2>
+                                <span class="saved-mark" id="detail-saved" aria-live="polite"></span>
+                            </div>
+                            <div id="detail-body">
+                                <p class="pane-placeholder">Select a session to change its quality, audio, or proxy.</p>
+                            </div>
+                        </section>
+
+                        <section class="pane limits-pane" aria-labelledby="limits-title">
+                            <div class="pane-head">
+                                <h2 class="pane-title" id="limits-title">Limits and resources</h2>
+                                <span class="saved-mark" id="limits-saved" aria-live="polite"></span>
+                            </div>
+                            <div class="limit-row">
+                                <div class="limit-head">
+                                    <label class="field-label" for="limit-memory">Memory limit</label>
+                                    <span class="limit-value prices" id="limit-memory-value">4.0 GB</span>
+                                </div>
+                                <input class="slider" id="limit-memory" type="range" min="512" max="32768" step="256" value="4096" aria-describedby="limit-memory-note">
+                                <p class="pane-note" id="limit-memory-note">New sessions stop when the estimated app memory would pass this.</p>
+                            </div>
+                            <div class="limit-row">
+                                <div class="limit-head">
+                                    <label class="field-label" for="limit-sessions">Maximum sessions</label>
+                                    <span class="limit-value prices" id="limit-sessions-value">30</span>
+                                </div>
+                                <div class="stepper">
+                                    <button class="icon-btn soft" id="limit-sessions-minus" type="button" aria-label="Fewer sessions" data-tip="Fewer sessions">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"></path></svg>
+                                    </button>
+                                    <input class="field prices" id="limit-sessions" type="number" min="0" max="1000" step="1" value="30" aria-label="Maximum sessions">
+                                    <button class="icon-btn soft" id="limit-sessions-plus" type="button" aria-label="More sessions" data-tip="More sessions">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="resource-block">
+                                <div class="resource-line">
+                                    <span class="field-label">Estimated app memory</span>
+                                    <span class="prices resource-number" id="resource-memory">–</span>
+                                </div>
+                                <div class="meter" role="img" aria-label="Estimated memory against limit"><span class="meter-fill" id="resource-meter-fill"></span></div>
+                                <p class="resource-facts" id="resource-facts">–</p>
+                            </div>
+                        </section>
+
+                        <section class="pane activity-pane" aria-labelledby="activity-title">
+                            <div class="pane-head">
+                                <h2 class="pane-title" id="activity-title">Activity</h2>
+                            </div>
+                            <ul class="activity-list" id="activity-list" aria-live="polite"></ul>
+                        </section>
+                    </aside>
+                </div>
+            </div>
+        </section>
+
+        <section id="view-settings" class="view" role="tabpanel" aria-labelledby="tab-settings" hidden>
+            <div class="settings-layout">
+                <aside class="settings-topics" aria-label="Settings topics">
+                    <button class="topic-btn" data-topic="playback" aria-current="true">Playback</button>
+                    <button class="topic-btn" data-topic="limits" aria-current="false">Limits</button>
+                    <button class="topic-btn" data-topic="proxies" aria-current="false">Proxies</button>
+                    <button class="topic-btn" data-topic="optimizations" aria-current="false">Optimizations</button>
+                    <button class="topic-btn" data-topic="status" aria-current="false">Status and checks</button>
+                </aside>
+                <div class="settings-content" id="settings-content"></div>
+            </div>
+        </section>
+    </main>
+
+    <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="false"></div>
+    <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+
+    <div class="dialog-backdrop" id="add-dialog-backdrop" hidden>
+        <div class="dialog" id="add-dialog" role="dialog" aria-modal="true" aria-labelledby="add-dialog-title" tabindex="-1">
+            <div class="dialog-head">
+                <h2 class="dialog-title" id="add-dialog-title">Add sessions</h2>
+                <button class="icon-btn soft" id="add-dialog-close" type="button" aria-label="Close dialog" data-tip="Close">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+                </button>
+            </div>
+            <form id="add-form" class="dialog-body" novalidate>
+                <div class="form-row">
+                    <label class="field-label" for="add-channel">Channel name</label>
+                    <input class="field" id="add-channel" name="channel" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+                </div>
+                <div class="form-row">
+                    <label class="field-label" for="add-count">How many sessions?</label>
+                    <div class="stepper">
+                        <button class="icon-btn soft" id="add-count-minus" type="button" aria-label="One fewer session" data-tip="One fewer session">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"></path></svg>
+                        </button>
+                        <input class="field prices" id="add-count" name="count" type="number" min="1" max="1000" step="1" value="1" inputmode="numeric">
+                        <button class="icon-btn soft" id="add-count-plus" type="button" aria-label="One more session" data-tip="One more session">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+                        </button>
+                    </div>
+                </div>
+                <p class="dialog-note" id="add-dialog-note"></p>
+                <div class="dialog-actions">
+                    <button class="btn plain" id="add-cancel" type="button">Cancel</button>
+                    <button class="btn filled" id="add-submit" type="submit">
+                        <span class="btn-spinner" aria-hidden="true"></span>
+                        <span class="btn-label">Start sessions</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="dialog-backdrop" id="help-dialog-backdrop" hidden>
+        <div class="dialog dialog-wide" id="help-dialog" role="dialog" aria-modal="true" aria-labelledby="help-dialog-title" tabindex="-1">
+            <div class="dialog-head">
+                <h2 class="dialog-title" id="help-dialog-title">How counting and controls work</h2>
+                <button class="icon-btn soft" id="help-dialog-close" type="button" aria-label="Close help" data-tip="Close">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+                </button>
+            </div>
+            <div class="dialog-body help-body">
+                <div class="help-section">
+                    <h3 class="help-title">What Twitch counts</h3>
+                    <p>Twitch counts a session when real playback keeps advancing. A loaded tab whose video never started, or a paused or blocked tab, does not count. The viewer number above comes from Twitch’s public PubSub viewer count and updates about every 30 seconds.</p>
+                </div>
+                <div class="help-section">
+                    <h3 class="help-title">Quality and audio-only</h3>
+                    <p>Quality changes use Twitch’s own player menu and are checked afterwards. If the stream does not offer the quality or playback stalls, the session goes back to Auto. Audio-only picks the lowest quality and mutes the tab, but keeps the video decoding so the session still counts.</p>
+                </div>
+                <div class="help-section">
+                    <h3 class="help-title">Proxies and recovery</h3>
+                    <p>Each session submits the channel through a rotating web proxy site, then plays the real Twitch page. Custom proxies move a session into a Chrome instance using that proxy. Failed sessions restore themselves: the tab reloads first, then a fresh tab opens on the next web proxy site. Retries back off up to five minutes.</p>
+                </div>
+                <div class="help-section">
+                    <h3 class="help-title">Limits and the status stream</h3>
+                    <p>The memory limit stops new sessions when the estimated app memory would pass it. The local status stream serves a JSON snapshot at <code>/status</code> and live updates at <code>/events</code>. Every icon has a tooltip, and every action works by keyboard.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/app.js" defer></script>
+</body>
+</html>

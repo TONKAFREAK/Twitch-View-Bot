@@ -1,15 +1,42 @@
 const { By, Key, error } = require('selenium-webdriver');
 const { checkPlayback } = require('./playback');
-const { preventAutoplay, clickPlayButton } = require('./playButton');
+const { clickPlayButton, acceptContentGate } = require('./playButton');
 
-async function openSession(driver, { id, proxySite, channel }, verify = checkPlayback, start = clickPlayButton) {
-    const session = { id, proxySite, handle: null, submitted: false, playClicked: false, status: 'failed', reason: '' };
+const NOT_RETRYABLE = /No identifiable player|Multiple candidate/i;
+
+async function openPlaybackPage(driver, url) {
+    try {
+        await driver.get(url);
+    } catch (err) {
+        // The proxy form submission may still be navigating when the direct
+        // playback page opens; retry the interrupted navigation once.
+        if (err instanceof error.TimeoutError || /interrupted|aborted|detached/i.test(err.message || '')) {
+            await driver.get(url);
+        } else {
+            throw err;
+        }
+    }
+}
+
+async function openSession(driver, { id, proxySite, channel, playbackUrl }, verify = checkPlayback, start = clickPlayButton) {
+    const session = {
+        id,
+        proxySite,
+        handle: null,
+        submitted: false,
+        playClicked: false,
+        status: 'failed',
+        reason: '',
+        pageUrl: null,
+        // Twitch's new IVS media hosts stall inside free web proxies. After
+        // submitting the channel through the proxy site, the tab plays the
+        // real Twitch channel page directly like a regular viewer.
+        playbackUrl: playbackUrl || (process.env.PROXY_PLAYBACK === '1' ? null : `https://www.twitch.tv/${channel}`),
+    };
     let stage = 'opening tab';
     try {
         await driver.switchTo().newWindow('tab');
         session.handle = await driver.getWindowHandle();
-        stage = 'disabling autoplay';
-        await preventAutoplay(driver);
         stage = 'loading proxy';
         await driver.get(proxySite);
         stage = 'finding proxy URL input';
@@ -30,8 +57,32 @@ async function openSession(driver, { id, proxySite, channel }, verify = checkPla
         await input.sendKeys(`https://www.twitch.tv/${channel}`);
         await input.sendKeys(Key.ENTER);
         session.submitted = true;
-        stage = 'clicking Play';
-        await startAndVerify(driver, session, channel, verify, start);
+        if (session.playbackUrl) {
+            stage = 'loading channel';
+            await openPlaybackPage(driver, session.playbackUrl);
+            stage = 'accepting content gate';
+            await acceptContentGate(driver);
+        }
+        stage = 'verifying playback';
+        await startAndVerify(driver, session, channel, verify, start, { timeoutMs: 20000, pollMs: 750 });
+        if (session.status === 'unverified' && session.playbackUrl) {
+            // A first load can stall while Twitch initializes the player (or
+            // resets it after accepting a mature-content gate). One reload
+            // behaves like a viewer refreshing a stuck channel tab.
+            stage = 'retrying playback';
+            await openPlaybackPage(driver, session.playbackUrl);
+            await acceptContentGate(driver);
+            await startAndVerify(driver, session, channel, verify, start, { timeoutMs: 20000, pollMs: 750 });
+        }
+        try {
+            session.pageUrl = await driver.executeScript('return window.location.href');
+        } catch {
+            try {
+                session.pageUrl = await driver.getCurrentUrl();
+            } catch {
+                session.pageUrl = null;
+            }
+        }
     } catch (err) {
         session.status = 'failed';
         session.reason = `${stage}: ${err.message.split('\n')[0]}`;
@@ -40,24 +91,67 @@ async function openSession(driver, { id, proxySite, channel }, verify = checkPla
     return session;
 }
 
+// Real viewers let Twitch autoplay and accept mature-content notices. Only
+// when playback does not start on its own (paused, stalled, or blocked start)
+// fall back to the player's Play control using a trusted WebDriver click.
 async function startAndVerify(driver, session, channel, verify, start, options) {
-    if (!session.playClicked) {
-        const result = await start(driver, channel, options);
-        session.playClicked = result.clicked;
-        if (!result.clicked) {
-            session.status = result.status;
-            session.reason = result.reason;
+    await acceptContentGate(driver).catch(() => false);
+    let result = await verify(driver, channel, options);
+    if (result.status === 'playing') {
+        // A content gate may only appear after the player has initialized.
+        const accepted = await acceptContentGate(driver).catch(() => false);
+        if (!accepted) {
+            Object.assign(session, result);
             return;
         }
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        const reverified = await verify(driver, channel, options);
+        if (reverified.status === 'playing') {
+            Object.assign(session, reverified);
+            return;
+        }
+        result = reverified;
     }
-    Object.assign(session, await verify(driver, channel, options));
+    const canRetryWithPlayControl = result.status === 'unverified' &&
+        !NOT_RETRYABLE.test(result.reason || '');
+    if (canRetryWithPlayControl) {
+        const started = await start(driver, channel, options);
+        if (started.clicked) {
+            session.playClicked = true;
+            await acceptContentGate(driver).catch(() => false);
+            result = await verify(driver, channel, options);
+        } else if (started.status === 'failed' || started.status === 'blocked') {
+            result = { status: started.status, reason: started.reason };
+        } else if (/paused/i.test(result.reason || '') && started.reason) {
+            result = { status: started.status || 'unverified', reason: started.reason };
+        }
+    }
+    Object.assign(session, result);
 }
 
 async function refreshSession(driver, session, channel, verify = checkPlayback, start = clickPlayButton) {
     if (!session.submitted || !session.handle) return;
     try {
         await driver.switchTo().window(session.handle);
-        await startAndVerify(driver, session, channel, verify, start, { timeoutMs: 4000 });
+        await startAndVerify(driver, session, channel, verify, start, { timeoutMs: 5000, pollMs: 750 });
+        if (session.status === 'playing') {
+            session.stalledChecks = 0;
+        } else {
+            session.stalledChecks = (session.stalledChecks || 0) + 1;
+            // A player that stalled twice in a row (for example after a stalled
+            // playback init or a broken proxy request) is reloaded like a
+            // viewer refreshing a stuck stream tab.
+            const lastReload = session.lastReloadAt || 0;
+            const reloadUrl = session.playbackUrl || session.pageUrl;
+            if (reloadUrl && session.stalledChecks >= 2 && Date.now() - lastReload > 60000) {
+                session.lastReloadAt = Date.now();
+                session.stalledChecks = 0;
+                session.playClicked = false;
+                await driver.get(reloadUrl);
+                await acceptContentGate(driver).catch(() => false);
+                await startAndVerify(driver, session, channel, verify, start, { timeoutMs: 15000, pollMs: 750 });
+            }
+        }
     } catch (err) {
         session.status = 'failed';
         session.reason = `checking playback: ${err.message.split('\n')[0]}`;
@@ -71,4 +165,4 @@ function summarizeSessions(sessions) {
     return counts;
 }
 
-module.exports = { openSession, refreshSession, summarizeSessions };
+module.exports = { openSession, refreshSession, startAndVerify, summarizeSessions };

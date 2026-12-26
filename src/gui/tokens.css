@@ -1,0 +1,111 @@
+/* Design tokens from the Gryphold design book (light and dark are separate designs). */
+:root {
+    color-scheme: light;
+    --page: #fcfcfc;
+    --panel: #f3f3f3;
+    --raise: #ffffff;
+    --hover: #ececec;
+    --press: #e2e2e2;
+    --track: #dedede;
+    --thumb: #ffffff;
+    --field: #ffffff;
+    --field-line: #cfcfcf;
+    --line: #e6e6e6;
+    --line-strong: #cfcfcf;
+    --ink: #141414;
+    --ink-2: #505050;
+    --ink-3: #686868;
+    --action: #111827;
+    --action-hover: #263043;
+    --on-action: #ffffff;
+
+    --gain: #007041;
+    --gain-bar: #a9d3bf;
+    --gain-wash: #e3f1ea;
+    --loss: #b62e4b;
+    --loss-bar: #eaa9b6;
+    --loss-wash: #faeaed;
+    --warn: #9a4d05;
+    --warn-wash: #fbf0e2;
+
+    --focus: #2778c1;
+    --ring-a: #c4566f;
+    --ring-b: #a9783f;
+    --ring-c: #2f8a5f;
+    --candle-up: #b4b4b4;
+    --candle-down: #474747;
+    --glow-a: #efc4cd;
+    --glow-b: #f6e7d6;
+    --glow-c: #b5d6c5;
+
+    --toast-bg: #1d1d1d;
+    --toast-ink: #f5f5f5;
+    --toast-line: rgb(245 245 245 / 0.14);
+    --overlay: rgb(0 0 0 / 0.35);
+
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 12px rgb(0 0 0 / 0.04);
+    --shadow-float: 0 12px 40px rgb(0 0 0 / 0.14), 0 2px 8px rgb(0 0 0 / 0.06);
+
+    --font-display: 'Newsreader', Georgia, 'Times New Roman', serif;
+    --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+
+    --radius-md: 6px;
+    --radius-lg: 8px;
+    --radius-xl: 12px;
+    --radius-2xl: 16px;
+    --radius-3xl: 24px;
+
+    --ease-out: cubic-bezier(0.215, 0.61, 0.355, 1);
+    --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-in-out: cubic-bezier(0.645, 0.045, 0.355, 1);
+    --ease-soft: cubic-bezier(0.3, 0.1, 0.1, 1);
+}
+
+[data-theme='dark'] {
+    color-scheme: dark;
+    --page: #141414;
+    --panel: #1c1c1c;
+    --raise: #282828;
+    --hover: #262626;
+    --press: #333333;
+    --track: rgb(240 240 240 / 0.06);
+    --thumb: #434343;
+    --field: rgb(240 240 240 / 0.05);
+    --field-line: rgb(240 240 240 / 0.16);
+    --line: #292929;
+    --line-strong: #434343;
+    --ink: #f0f0f0;
+    --ink-2: #b8b8b8;
+    --ink-3: #9a9a9a;
+    --action: #f5f5f5;
+    --action-hover: #dcdcdc;
+    --on-action: #141414;
+
+    --gain: #86c29b;
+    --gain-bar: #2f5c46;
+    --gain-wash: #1b2a22;
+    --loss: #ee8496;
+    --loss-bar: #6d333f;
+    --loss-wash: #2f1d21;
+    --warn: #f1b467;
+    --warn-wash: #2e2417;
+
+    --focus: #7bafe9;
+    --ring-a: #ee8496;
+    --ring-b: #dcb98a;
+    --ring-c: #86c29b;
+    --candle-up: #d2d2d2;
+    --candle-down: #6c6c6c;
+    --glow-a: #4b2530;
+    --glow-b: #1f1b19;
+    --glow-c: #1b3d2f;
+
+    --toast-bg: #383838;
+    --toast-ink: #f5f5f5;
+    --toast-line: rgb(245 245 245 / 0.16);
+    --overlay: rgb(0 0 0 / 0.6);
+
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 12px rgb(0 0 0 / 0.18);
+    --shadow-float: 0 12px 40px rgb(0 0 0 / 0.45), 0 2px 8px rgb(0 0 0 / 0.25);
+}

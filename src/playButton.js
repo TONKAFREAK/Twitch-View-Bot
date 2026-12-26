@@ -1,66 +1,36 @@
-const { error } = require('selenium-webdriver');
+const { By, error } = require('selenium-webdriver');
 const { samplePlayback } = require('./playback');
 
-// Injected before page scripts, including scripts in frames. Only a trusted
-// click on the specific button selected below releases the playback guard.
-function blockAutoplay() {
-    if (window.__manualPlayback) return;
-    const state = { button: null, clicked: false };
-    Object.defineProperty(window, '__manualPlayback', { value: state });
-    const originalPlay = HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play = function (...args) {
-        if (!state.clicked) {
-            return Promise.reject(new DOMException('Use the player Play button to start playback.', 'NotAllowedError'));
-        }
-        return originalPlay.apply(this, args);
-    };
-    const pauseAutoplay = (event) => {
-        if (!state.clicked && event.target instanceof HTMLMediaElement) event.target.pause();
-    };
-    document.addEventListener('play', pauseAutoplay, true);
-    const removeAutoplay = (node) => {
-        if (!(node instanceof Element)) return;
-        if (node.matches('video[autoplay], audio[autoplay]')) node.removeAttribute('autoplay');
-        for (const media of node.querySelectorAll('video[autoplay], audio[autoplay]')) {
-            media.removeAttribute('autoplay');
-        }
-    };
-    const observer = new MutationObserver((changes) => {
-        for (const change of changes) {
-            if (change.type === 'attributes') removeAutoplay(change.target);
-            else for (const node of change.addedNodes) removeAutoplay(node);
-        }
-    });
-    observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['autoplay'] });
-    removeAutoplay(document.documentElement);
-    const releaseOnClick = (event) => {
-        if (!event.isTrusted || !state.button?.contains(event.target)) return;
-        state.clicked = true;
-        state.button = null;
-        HTMLMediaElement.prototype.play = originalPlay;
-        observer.disconnect();
-        document.removeEventListener('play', pauseAutoplay, true);
-        window.removeEventListener('click', releaseOnClick, true);
-    };
-    window.addEventListener('click', releaseOnClick, true);
-}
+const GATE_SELECTORS = [
+    '[data-a-target="content-classification-gate-overlay-start-watching-button"]',
+    '[aria-label="Dismiss content classification notice"]',
+].join(', ');
 
-async function preventAutoplay(driver) {
-    const context = await driver.getWindowHandle();
-    const bidi = await driver.getBidi();
+// Mature/content-classified channels can show a "Start Watching" gate or a
+// content classification notice. Real viewers accept these before watching.
+async function acceptContentGate(driver) {
+    let clicked = false;
+    let buttons;
     try {
-        // BiDi applies the preload to child frames even when Chrome puts them
-        // in a separate process, unlike a command sent only to the parent page.
-        const response = await bidi.send({
-            method: 'script.addPreloadScript',
-            params: { functionDeclaration: blockAutoplay.toString(), contexts: [context] },
-        });
-        if (response.error || !response.result?.script) {
-            throw new Error(response.message || 'Could not install the autoplay guard');
-        }
-    } finally {
-        await bidi.close();
+        buttons = await driver.findElements(By.css(GATE_SELECTORS));
+    } catch (err) {
+        if (err instanceof error.NoSuchWindowError || err instanceof error.NoSuchElementError) return false;
+        throw err;
     }
+    for (const button of buttons) {
+        try {
+            if (!(await button.isDisplayed()) || !(await button.isEnabled())) continue;
+            await button.click();
+            clicked = true;
+        } catch (err) {
+            if (err instanceof error.ElementClickInterceptedError || err instanceof error.StaleElementReferenceError ||
+                err instanceof error.ElementNotInteractableError || err instanceof error.NoSuchElementError) {
+                continue;
+            }
+            throw err;
+        }
+    }
+    return clicked;
 }
 
 function findPlayButtons(video) {
@@ -76,40 +46,84 @@ function findPlayButtons(video) {
     });
 }
 
+// Fallback for when Twitch's player does not start on its own. Real viewers
+// click the player's Play control; this uses a WebDriver click so the browser
+// treats it as a trusted user gesture, and never calls media.play() directly.
 async function clickPlayButton(driver, channel, { timeoutMs = 15000, pollMs = 500 } = {}) {
     const deadline = Date.now() + timeoutMs;
     let result = { clicked: false, status: 'unverified', reason: 'No Play button found for the requested channel' };
+    let gateClicks = 0;
     do {
         try {
+            const accepted = await acceptContentGate(driver).catch(() => false);
+            if (accepted && gateClicks < 3) {
+                gateClicks++;
+                await new Promise((resolve) => setTimeout(resolve, 600));
+                continue;
+            }
             const snapshot = await samplePlayback(driver, channel);
             if (snapshot.issues.length) {
                 const issue = snapshot.issues.find((item) => item.status === 'failed') || snapshot.issues[0];
                 result = { clicked: false, ...issue };
             } else if (snapshot.videos.length === 1) {
                 const video = snapshot.videos[0];
+                if (!video.paused && video.readyState >= 2) return { clicked: true };
                 for (const frame of video.framePath) await driver.switchTo().frame(frame);
-                // Also covers frames created before the guard was installed.
-                await driver.executeScript(blockAutoplay);
-                const clicked = await driver.executeScript('return window.__manualPlayback.clicked');
-                if (clicked) return { clicked: true };
                 await driver.executeScript((element) => {
                     element.autoplay = false;
                     element.pause();
                     element.scrollIntoView({ block: 'center' });
                 }, video.element);
                 await driver.actions({ async: true }).move({ origin: video.element }).perform();
+                // Twitch hides its control bar until the pointer moves over the player.
+                await new Promise((resolve) => setTimeout(resolve, 250));
                 const buttons = await driver.executeScript(findPlayButtons, video.element);
                 result = { clicked: false, status: 'unverified', reason: 'No visible, enabled Play button found for the requested channel' };
                 for (const button of buttons) {
                     if (!(await button.isDisplayed()) || !(await button.isEnabled())) continue;
-                    await driver.executeScript((element) => { window.__manualPlayback.button = element; }, button);
                     try {
                         // WebDriver generates the real button click. No JS
                         // click() or media.play() fallback is used here.
                         await button.click();
-                        if (await driver.executeScript('return window.__manualPlayback.clicked')) return { clicked: true };
-                    } finally {
-                        await driver.executeScript('window.__manualPlayback.button = null');
+                    } catch (err) {
+                        if (err instanceof error.ElementClickInterceptedError) {
+                            result = { clicked: false, status: 'blocked', reason: 'Play button is covered by another element' };
+                            continue;
+                        }
+                        if (err instanceof error.StaleElementReferenceError || err instanceof error.ElementNotInteractableError ||
+                            err instanceof error.MoveTargetOutOfBoundsError) {
+                            result = { clicked: false, status: 'unverified', reason: 'Player controls changed or are not interactable yet' };
+                            continue;
+                        }
+                        throw err;
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 300));
+                    const state = await driver.executeScript((element) => ({
+                        paused: element.paused,
+                        readyState: element.readyState,
+                    }), video.element);
+                    if (!state.paused) return { clicked: true };
+                    result = { clicked: false, status: 'unverified', reason: 'Play button clicked but playback has not started yet' };
+                }
+                // Twitch also toggles playback when a viewer clicks the video
+                // surface. Use a trusted WebDriver click on the video element
+                // itself if the control bar is hidden or unresponsive.
+                if (result.status !== 'blocked') {
+                    try {
+                        await video.element.click();
+                        await new Promise((resolve) => setTimeout(resolve, 300));
+                        const state = await driver.executeScript((element) => ({ paused: element.paused }), video.element);
+                        if (!state.paused) return { clicked: true };
+                        result = { clicked: false, status: 'unverified', reason: 'Clicked the player but playback has not started yet' };
+                    } catch (err) {
+                        if (err instanceof error.ElementClickInterceptedError) {
+                            result = { clicked: false, status: 'blocked', reason: 'Player is covered by another element' };
+                        } else if (err instanceof error.StaleElementReferenceError || err instanceof error.ElementNotInteractableError ||
+                            err instanceof error.MoveTargetOutOfBoundsError) {
+                            result = { clicked: false, status: 'unverified', reason: 'Player is not interactable yet' };
+                        } else {
+                            throw err;
+                        }
                     }
                 }
             } else {
@@ -136,4 +150,4 @@ async function clickPlayButton(driver, channel, { timeoutMs = 15000, pollMs = 50
     return result;
 }
 
-module.exports = { preventAutoplay, clickPlayButton };
+module.exports = { clickPlayButton, findPlayButtons, acceptContentGate };
