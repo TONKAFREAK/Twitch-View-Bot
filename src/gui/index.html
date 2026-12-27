@@ -39,18 +39,26 @@
             <span class="brand-name">Tonka ViewBot</span>
         </div>
 
-        <button class="resource-summary" id="open-limits" type="button" aria-controls="view-settings" aria-label="Open memory limits">
-            <span class="memory-label">Memory</span>
-            <span class="meter" aria-hidden="true"><span class="meter-fill" id="resource-meter-fill"></span></span>
-            <span class="prices" id="resource-memory">–</span>
-            <span class="cpu-reading" id="cpu-reading" hidden>CPU <span class="prices" id="resource-cpu"></span></span>
-        </button>
-
         <nav class="tabs" id="main-tabs" role="tablist" aria-label="Views">
             <span class="tab-thumb" id="tab-thumb" aria-hidden="true"></span>
             <button class="tab" role="tab" id="tab-sessions" data-view="sessions" aria-selected="true" aria-controls="view-sessions">Sessions</button>
             <button class="tab" role="tab" id="tab-settings" data-view="settings" aria-selected="false" aria-controls="view-settings" tabindex="-1">Settings</button>
         </nav>
+
+        <div class="window-controls" id="window-controls" role="group" aria-label="Window controls">
+            <button type="button" data-window-action="minimize" aria-label="Minimize" data-tip="Minimize">
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6.5h10"></path></svg>
+            </button>
+            <button type="button" data-window-action="maximize" aria-label="Maximize" data-tip="Maximize">
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                    <rect x="1.5" y="1.5" width="9" height="9" rx=".75"></rect>
+                    <path d="M3.5 3.5v-2h7v7h-2m-7-5h7v7h-7z"></path>
+                </svg>
+            </button>
+            <button type="button" data-window-action="close" aria-label="Close" data-tip="Close">
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m1.5 1.5 9 9m0-9-9 9"></path></svg>
+            </button>
+        </div>
     </header>
 
     <main id="main" tabindex="-1">
@@ -80,18 +88,31 @@
                             Continue
                             <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow-right"></use></svg>
                         </button>
+                        <section class="recent-choices" id="recent-streamers" aria-labelledby="recent-streamers-title" hidden>
+                            <h2 id="recent-streamers-title">Recent streamers</h2>
+                            <div class="recent-streamer-list" id="recent-streamer-list"></div>
+                        </section>
                     </form>
                     <form id="onboarding-count-form" class="onboarding-form" novalidate hidden>
                         <h1 class="display onboarding-title">Set up sessions</h1>
-                        <p class="onboarding-lead" id="onboarding-step-text"></p>
+                        <p class="onboarding-lead chosen-streamer">
+                            <span class="channel-avatar" id="onboarding-avatar" aria-hidden="true"></span>
+                            <span id="onboarding-step-text"></span>
+                        </p>
                         <label class="field-label" for="onboarding-count">Number of sessions</label>
                         <input class="field field-lg" id="onboarding-count" name="count" type="number" min="0" max="1000" step="1" value="1" inputmode="numeric" aria-describedby="onboarding-step-text" required>
-                        <button class="btn filled lg" id="onboarding-start" type="submit">
-                            <span class="btn-spinner" aria-hidden="true"></span>
-                            <span class="btn-label">Start sessions</span>
-                            <svg class="btn-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow-right"></use></svg>
-                        </button>
-                        <button class="onboarding-back" id="onboarding-back" type="button">Change streamer</button>
+                        <section class="recent-choices" id="recent-counts" aria-labelledby="recent-counts-title" hidden>
+                            <h2 id="recent-counts-title">Recent counts</h2>
+                            <div class="recent-count-list" id="recent-count-list"></div>
+                        </section>
+                        <div class="onboarding-actions">
+                            <button class="btn filled lg" id="onboarding-start" type="submit">
+                                <span class="btn-spinner" aria-hidden="true"></span>
+                                <span class="btn-label">Start sessions</span>
+                                <svg class="btn-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow-right"></use></svg>
+                            </button>
+                            <button class="onboarding-back" id="onboarding-back" type="button">Change streamer</button>
+                        </div>
                     </form>
                 </div>
             </div>
@@ -104,6 +125,10 @@
                         <div class="viewer-line">
                             <span class="viewer-number" id="viewer-number"></span>
                             <span class="viewer-source" id="viewer-source"></span>
+                            <span id="viewer-update" hidden>
+                                <span aria-hidden="true">·</span>
+                                <button type="button" class="viewer-refresh" id="viewer-refresh" data-tip="Refresh viewer count"></button>
+                            </span>
                         </div>
                     </div>
                 </div>
@@ -174,8 +199,121 @@
         </section>
     </main>
 
+    <footer class="app-footer">
+        <button class="resource-summary" id="open-limits" type="button" aria-controls="view-settings" aria-label="Open memory limits">
+            <span class="memory-label">Memory</span>
+            <span class="meter" aria-hidden="true"><span class="meter-fill" id="resource-meter-fill"></span></span>
+            <span class="prices" id="resource-memory">–</span>
+            <span class="cpu-reading" id="cpu-reading" hidden>CPU <span class="prices" id="resource-cpu"></span></span>
+        </button>
+
+        <nav class="project-links" aria-label="Project links">
+            <a class="project-link" href="https://discord.gg/HVpmQWMs8F" target="_blank" rel="noopener noreferrer" aria-label="Join the Discord server" data-tip="Join the Discord server">
+                <svg width="17" height="17" viewBox="0 0 256 199" fill="none" aria-hidden="true"><path d="M216.856 16.597A208.502 208.502 0 0 0 164.042 0c-2.275 4.113-4.933 9.645-6.766 14.046-19.692-2.961-39.203-2.961-58.533 0-1.832-4.4-4.55-9.933-6.846-14.046a207.809 207.809 0 0 0-52.855 16.638C5.618 67.147-3.443 116.4 1.087 164.956c22.169 16.555 43.653 26.612 64.775 33.193A161.094 161.094 0 0 0 79.735 175.3a136.413 136.413 0 0 1-21.846-10.632 108.636 108.636 0 0 0 5.356-4.237c42.122 19.702 87.89 19.702 129.51 0a131.66 131.66 0 0 0 5.355 4.237 136.07 136.07 0 0 1-21.886 10.653c4.006 8.02 8.638 15.67 13.873 22.848 21.142-6.58 42.646-16.637 64.815-33.213 5.316-56.288-9.08-105.09-38.056-148.36ZM85.474 135.095c-12.645 0-23.015-11.805-23.015-26.18s10.149-26.2 23.015-26.2c12.867 0 23.236 11.804 23.015 26.2.02 14.375-10.148 26.18-23.015 26.18Zm85.051 0c-12.645 0-23.014-11.805-23.014-26.18s10.148-26.2 23.014-26.2c12.867 0 23.236 11.804 23.015 26.2 0 14.375-10.148 26.18-23.015 26.18Z" fill="currentColor"/></svg>
+                <span>Discord</span>
+            </a>
+            <a class="project-link" id="github-link" href="https://github.com/TONKAFREAK/Twitch-View-Bot" target="_blank" rel="noopener noreferrer" aria-label="View the project on GitHub" data-tip="View the project on GitHub">
+                <svg width="16" height="16" viewBox="0 0 1024 1024" fill="none" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 0C3.58 0 0 3.58 0 8C0 11.54 2.29 14.53 5.47 15.59C5.87 15.66 6.02 15.42 6.02 15.21C6.02 15.02 6.01 14.39 6.01 13.72C4 14.09 3.48 13.23 3.32 12.78C3.23 12.55 2.84 11.84 2.5 11.65C2.22 11.5 1.82 11.13 2.49 11.12C3.12 11.11 3.57 11.7 3.72 11.94C4.44 13.15 5.59 12.81 6.05 12.6C6.12 12.08 6.33 11.73 6.56 11.53C4.78 11.33 2.92 10.64 2.92 7.58C2.92 6.71 3.23 5.99 3.74 5.43C3.66 5.23 3.38 4.41 3.82 3.31C3.82 3.31 4.49 3.1 6.02 4.13C6.66 3.95 7.34 3.86 8.02 3.86C8.7 3.86 9.38 3.95 10.02 4.13C11.55 3.09 12.22 3.31 12.22 3.31C12.66 4.41 12.38 5.23 12.3 5.43C12.81 5.99 13.12 6.7 13.12 7.58C13.12 10.65 11.25 11.33 9.47 11.53C9.76 11.78 10.01 12.26 10.01 13.01C10.01 14.08 10 14.94 10 15.21C10 15.42 10.15 15.67 10.55 15.59C13.71 14.53 16 11.53 16 8C16 3.58 12.42 0 8 0Z" transform="scale(64)" fill="currentColor"/></svg>
+                <span>GitHub</span>
+            </a>
+            <a class="project-link" id="star-link" href="https://github.com/TONKAFREAK/Twitch-View-Bot" target="_blank" rel="noopener noreferrer" aria-label="Star this repository on GitHub" data-tip="Open GitHub to star this repository">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M11.525 2.29502C11.5688 2.20648 11.6365 2.13195 11.7205 2.07984C11.8044 2.02773 11.9012 2.00012 12 2.00012C12.0988 2.00012 12.1956 2.02773 12.2795 2.07984C12.3635 2.13195 12.4312 2.20648 12.475 2.29502L14.785 6.97402C14.9372 7.28198 15.1618 7.54842 15.4396 7.75047C15.7174 7.95251 16.0401 8.08413 16.38 8.13402L21.546 8.89002C21.6439 8.9042 21.7358 8.94549 21.8115 9.00921C21.8871 9.07294 21.9434 9.15656 21.974 9.25062C22.0046 9.34468 22.0083 9.44542 21.9846 9.54145C21.9609 9.63748 21.9108 9.72497 21.84 9.79402L18.104 13.432C17.8576 13.6721 17.6733 13.9685 17.5668 14.2956C17.4604 14.6228 17.4351 14.9709 17.493 15.31L18.375 20.45C18.3923 20.5479 18.3817 20.6486 18.3445 20.7407C18.3073 20.8328 18.2449 20.9126 18.1645 20.971C18.0842 21.0294 17.989 21.064 17.8899 21.0709C17.7908 21.0778 17.6917 21.0567 17.604 21.01L12.986 18.582C12.6817 18.4222 12.3432 18.3388 11.9995 18.3388C11.6558 18.3388 11.3173 18.4222 11.013 18.582L6.396 21.01C6.30833 21.0564 6.2094 21.0773 6.11045 21.0703C6.0115 21.0632 5.91652 21.0286 5.83629 20.9702C5.75607 20.9119 5.69383 20.8322 5.65666 20.7402C5.61948 20.6483 5.60886 20.5477 5.626 20.45L6.507 15.311C6.5652 14.9717 6.53998 14.6234 6.43354 14.2961C6.32709 13.9687 6.14261 13.6722 5.896 13.432L2.16 9.79502C2.08859 9.72605 2.03799 9.63841 2.01396 9.54209C1.98993 9.44577 1.99344 9.34463 2.02408 9.25021C2.05472 9.15578 2.11127 9.07186 2.18728 9.008C2.26329 8.94414 2.3557 8.90291 2.454 8.88902L7.619 8.13402C7.95926 8.08451 8.28239 7.95307 8.56058 7.751C8.83878 7.54893 9.0637 7.28229 9.216 6.97402L11.525 2.29502Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span id="star-label">Star</span>
+                <span id="star-count" class="prices" hidden></span>
+            </a>
+            <button class="project-link" id="check-updates" type="button" aria-label="Check for updates" data-tip="Check for updates">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 12C3 9.61305 3.94821 7.32387 5.63604 5.63604C7.32387 3.94821 9.61305 3 12 3C14.516 3.00947 16.931 3.99122 18.74 5.74L21 8M16 8H21V3M21 12C21 14.3869 20.0518 16.6761 18.364 18.364C16.6761 20.0518 14.3869 21 12 21C9.48395 20.9905 7.06897 20.0088 5.26 18.26L3 16M3 21V16H8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+        </nav>
+    </footer>
+
     <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="false"></div>
     <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+
+    <!-- Browser fallback from data/webProxySites.json. The desktop reads the file on open. -->
+    <script type="application/json" id="bundled-site-list">[
+        {"name":"Proxyium","url":"https://www.proxyium.com/"},
+        {"name":"CroxyProxy","url":"https://www.croxyproxy.com/"},
+        {"name":"CroxyProxy.net","url":"https://www.croxyproxy.net/"},
+        {"name":"Croxy.org","url":"https://www.croxy.org/"},
+        {"name":"Croxy.network","url":"https://www.croxy.network/"},
+        {"name":"BlockAway","url":"https://www.blockaway.net/"},
+        {"name":"hide.me Web Proxy","url":"https://hide.me/en/proxy"},
+        {"name":"4everproxy","url":"https://www.4everproxy.com/"},
+        {"name":"HideIP","url":"https://www.hideip.co/"},
+        {"name":"SSLSecureProxy","url":"https://www.sslsecureproxy.com/"},
+        {"name":"Stop Block","url":"https://www.stop-block.com/"},
+        {"name":"Proxy.al","url":"https://www.proxy.al/"},
+        {"name":"BlewPass","url":"https://www.blewpass.com/"},
+        {"name":"FreeVideoProxy","url":"https://www.freevideoproxy.com/"},
+        {"name":"WebProxyFree","url":"https://www.webproxyfree.net/"},
+        {"name":"UnblockVideos","url":"https://www.unblockvideos.com/"},
+        {"name":"ProxySite.one","url":"https://www.proxysite.one/"},
+        {"name":"My-Proxy","url":"https://www.my-proxy.com/"},
+        {"name":"Unblock Proxy","url":"https://unblockproxy.win/"},
+        {"name":"Unblock Websites","url":"https://unblock-websites.com/"},
+        {"name":"ProxyWeb","url":"https://www.proxyweb.net/"},
+        {"name":"VPNBook Web Proxy","url":"https://www.vpnbook.com/webproxy"}
+    ]</script>
+
+    <template id="site-list-trigger">
+        <div class="site-list-trigger">
+            <span>List:</span>
+            <button class="icon-btn soft" id="open-site-list" type="button" aria-haspopup="dialog" aria-controls="site-picker" aria-label="Browse web proxy sites" data-tip="Browse web proxy sites">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true">
+                    <rect x="3" y="2" width="18" height="20" rx="3"></rect>
+                    <path d="M7 6.5h7M13 11.5h4M13 17h4"></path>
+                    <rect x="7" y="10" width="3" height="3" rx=".6" stroke-width="1.5"></rect>
+                    <rect x="7" y="15.5" width="3" height="3" rx=".6" stroke-width="1.5"></rect>
+                </svg>
+            </button>
+        </div>
+    </template>
+
+    <dialog class="site-picker" id="site-picker" aria-labelledby="site-picker-title">
+        <div class="site-picker-panel">
+            <div class="site-picker-head">
+                <h2 class="display" id="site-picker-title">Web proxy sites</h2>
+                <button class="icon-btn soft" id="close-site-list" type="button" aria-label="Close list" data-tip="Close list">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+                </button>
+            </div>
+            <label class="site-search">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"></circle><path d="m16 16 5 5"></path></svg>
+                <input class="field" type="search" id="site-search" placeholder="Search sites" aria-label="Search sites" autocomplete="off" spellcheck="false" autofocus>
+            </label>
+            <ul class="site-results" id="site-results" aria-label="Web proxy sites" tabindex="0"></ul>
+            <p class="site-list-message" id="site-list-message" role="status" hidden></p>
+        </div>
+    </dialog>
+
+    <template id="proxy-recommendations">
+        <div class="provider-recommendations">
+            <span>Recommended:</span>
+            <div class="provider-links" role="group" aria-label="Recommended proxy providers">
+                <!-- https://flameproxies.com/favicon.svg -->
+                <a href="https://flameproxies.com/register?referral=YN2K4QV2" target="_blank" rel="sponsored noopener noreferrer" aria-label="FlameProxies (opens in browser)" data-tip="FlameProxies">
+                    <img alt="" width="18" height="18" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMzgiIGhlaWdodD0iMzgiIHZpZXdCb3g9IjAgMCAzOCAzOCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KICAgIDxnIGZpbHRlcj0idXJsKCNmaWx0ZXIwX2RkZGlfMjU2M18yMzEyKSI+CiAgICAgICAgPHBhdGggZD0iTTE1Ljc5OTggMi4wOTk2MUgyMi4yMDAyQzI0LjQ0MiAyLjA5OTYxIDI2LjExNzMgMi4xMDA0IDI3LjQ0NjMgMi4yMDg5OEMyOC43NzQxIDIuMzE3NDcgMjkuNzQ3NyAyLjUzMzM1IDMwLjU4NjkgMi45NjA5NEMzMi4wNzMyIDMuNzE4MyAzMy4yODE3IDQuOTI2ODEgMzQuMDM5MSA2LjQxMzA5QzM0LjQ2NjYgNy4yNTIyNyAzNC42ODI1IDguMjI1OTIgMzQuNzkxIDkuNTUzNzFDMzQuODk5NiAxMC44ODI3IDM0LjkwMDQgMTIuNTU4IDM0LjkwMDQgMTQuNzk5OFYyMS4yMDAyQzM0LjkwMDQgMjMuNDQyIDM0Ljg5OTYgMjUuMTE3MyAzNC43OTEgMjYuNDQ2M0MzNC42ODI1IDI3Ljc3NDEgMzQuNDY2NiAyOC43NDc3IDM0LjAzOTEgMjkuNTg2OUMzMy4yODE3IDMxLjA3MzIgMzIuMDczMiAzMi4yODE3IDMwLjU4NjkgMzMuMDM5MUMyOS43NDc3IDMzLjQ2NjYgMjguNzc0MSAzMy42ODI1IDI3LjQ0NjMgMzMuNzkxQzI2LjExNzMgMzMuODk5NiAyNC40NDIgMzMuOTAwNCAyMi4yMDAyIDMzLjkwMDRIMTUuNzk5OEMxMy41NTggMzMuOTAwNCAxMS44ODI3IDMzLjg5OTYgMTAuNTUzNyAzMy43OTFDOS4yMjU5MiAzMy42ODI1IDguMjUyMjcgMzMuNDY2NiA3LjQxMzA5IDMzLjAzOTFDNS45MjY4MSAzMi4yODE3IDQuNzE4MyAzMS4wNzMyIDMuOTYwOTQgMjkuNTg2OUMzLjUzMzM1IDI4Ljc0NzcgMy4zMTc0NyAyNy43NzQxIDMuMjA4OTggMjYuNDQ2M0MzLjEwMDQgMjUuMTE3MyAzLjA5OTYxIDIzLjQ0MiAzLjA5OTYxIDIxLjIwMDJWMTQuNzk5OEMzLjA5OTYxIDEyLjU1OCAzLjEwMDQgMTAuODgyNyAzLjIwODk4IDkuNTUzNzFDMy4zMTc0NyA4LjIyNTkyIDMuNTMzMzUgNy4yNTIyNyAzLjk2MDk0IDYuNDEzMDlDNC43MTgzIDQuOTI2ODEgNS45MjY4MSAzLjcxODMgNy40MTMwOSAyLjk2MDk0QzguMjUyMjcgMi41MzMzNSA5LjIyNTkyIDIuMzE3NDcgMTAuNTUzNyAyLjIwODk4QzExLjg4MjcgMi4xMDA0IDEzLjU1OCAyLjA5OTYxIDE1Ljc5OTggMi4wOTk2MVoiIHN0cm9rZT0iIzBBMEQxMiIgc3Ryb2tlLW9wYWNpdHk9IjAuMTIiIHN0cm9rZS13aWR0aD0iMC4yIiBzaGFwZS1yZW5kZXJpbmc9ImNyaXNwRWRnZXMiLz4KICAgICAgICA8cGF0aCBkPSJNMjcuNDE5OSAyNi4xNTQ3QzI2LjY0NjkgMjguMTAzOCAyNS4xMTA2IDI5LjAxMzggMjMuNzM1MSAzMC40NzkyQzIyLjcyMzkgMzEuNTU2NyAyMS44NDggMzIuNzU0NSAyMS4wMDcyIDMzLjk2MTFDMjAuOTc1MSAzNC4wMDcxIDIwLjkwODMgMzQuMDEzNCAyMC44Njc5IDMzLjk3NDJDMjAuNzE0OSAzMy44MjU5IDIwLjQzNiAzMy40NDc1IDIwLjM2MjIgMzMuMzY4MUMxOC40NzkxIDMxLjM0MjQgMTYuOTE1NCAzMC44NjEyIDE0LjU3NzUgMjkuNTk3N0M4LjcwMjc2IDI2LjQyMjEgOC44MjAyMiAxOS4zOTY4IDEzLjAxMDggMTQuODgwOEMxNS40MzQyIDEyLjI2OSAxOC40MjU2IDEwLjA0MTIgMTcuNTU4NCA2LjAzODgyQzE3LjIzOTkgNC41NjgwMiAxNi4yOTc0IDMuMTY4MzkgMTUuMjM2MiAyLjEwMjM5QzE1LjIxNzYgMi4wODM4IDE1LjIxMzQgMi4wNTU4NCAxNS4yMjU2IDIuMDMyOTZDMTUuMjM4NyAyLjAwODE4IDE1LjI2NzUgMS45OTUxNSAxNS4yOTUzIDIuMDAxNjdDMTYuMTcxIDIuMjA3NzIgMTYuOTg1MSAyLjYyOTA0IDE3LjcwNzUgMy4xNDU1MkMyMC45NTQxIDUuNDY4MDEgMjIuNTEzNyA5LjE5MzMgMjAuODY1IDEyLjk2OUMyMC4zMzg4IDE0LjE3NCAxOS4xMjg2IDE1LjQ5MDUgMTkuMjg0MiAxNi44NDEyQzE5LjMzNzMgMTcuMzAzNSAxOS43MzIyIDE3LjYyNjMgMjAuMjE0IDE3LjU0NjNDMjAuNTYwMiAxNy40ODg2IDIxLjUzNDIgMTYuNDE4OSAyMS43NjE3IDE2LjEwNzFDMjIuODIzNyAxNC42NTI2IDIzLjE0OTkgMTIuOTUzNyAyMy4wMTAzIDExLjE4NDZDMjIuOTc2MiAxMC43NTA1IDIyLjc0NiAxMC4xNzg5IDIyLjczMTIgOS43OTg3NUMyMi43MzA3IDkuNzg1MDkgMjIuNzI5NiA5Ljc3MzQ5IDIyLjcyODcgOS43NjMzMkMyMi43MjQ1IDkuNzA5MzEgMjIuNzk0MiA5LjY4MTgyIDIyLjgyOTQgOS43MjM3NkMyNC4yMDI3IDExLjM1MzQgMjUuMDk4NSAxMy40OTEzIDI1LjAwMDEgMTUuNjMwOEMyNC45MDA2IDE3Ljc4NjggMjMuODgyMiAyMC4zNzI4IDIyLjc2OTUgMjIuMjIyOUMyMS45MDQ2IDIzLjY2MTEgMjAuMTc0OSAyNC45OTA3IDIwLjM2MTEgMjYuODIyMkMyMC4zODkxIDI3LjA5NzcgMjAuNTUxOSAyNy41MDYzIDIwLjgyMzQgMjcuNjY0N0MyMC45NDgxIDI3LjczNzMgMjEuMTA5NCAyNy42Njg0IDIxLjEzNjEgMjcuNTI5MkMyMS4zOTQ2IDI2LjE4MzEgMjIuMzIxIDI1LjEyNjMgMjMuMzQxMyAyNC4yMzU3QzI0LjI5NDQgMjMuNDA0IDI1LjMyODIgMjIuODc2OCAyNS44NjE4IDIxLjY0NDNDMjYuMTgyMSAyMC45MDUyIDI2LjEzMjYgMTkuNzg5MiAyNS45NjM5IDE5LjAxMDZDMjUuOTA5OSAxOC43NjI0IDI1LjgwMSAxOC41MjExIDI1Ljc0NjEgMTguMjkzMUMyNS43MTAzIDE4LjE0NDQgMjUuOTM5NSAxOC4zMjM2IDI1Ljk3MzQgMTguMzU0N0MyOC4xNTA4IDIwLjM2MzggMjguNDcyOSAyMy40OTk3IDI3LjQxOTYgMjYuMTU0N0gyNy40MTk5WiIgZmlsbD0iI0VGNDQ0NCIvPgogICAgPC9nPgogICAgPGRlZnM+CiAgICAgICAgPGZpbHRlciBpZD0iZmlsdGVyMF9kZGRpXzI1NjNfMjMxMiIgeD0iMCIgeT0iMCIgd2lkdGg9IjM4IiBoZWlnaHQ9IjM4IiBmaWx0ZXJVbml0cz0idXNlclNwYWNlT25Vc2UiIGNvbG9yLWludGVycG9sYXRpb24tZmlsdGVycz0ic1JHQiI+CiAgICAgICAgICAgIDxmZUZsb29kIGZsb29kLW9wYWNpdHk9IjAiIHJlc3VsdD0iQmFja2dyb3VuZEltYWdlRml4Ii8+CiAgICAgICAgICAgIDxmZUNvbG9yTWF0cml4IGluPSJTb3VyY2VBbHBoYSIgdHlwZT0ibWF0cml4IiB2YWx1ZXM9IjAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDEyNyAwIiByZXN1bHQ9ImhhcmRBbHBoYSIvPgogICAgICAgICAgICA8ZmVPZmZzZXQgZHk9IjEiLz4KICAgICAgICAgICAgPGZlR2F1c3NpYW5CbHVyIHN0ZERldmlhdGlvbj0iMSIvPgogICAgICAgICAgICA8ZmVDb2xvck1hdHJpeCB0eXBlPSJtYXRyaXgiIHZhbHVlcz0iMCAwIDAgMCAwLjAzOTIxNTcgMCAwIDAgMCAwLjA1MDk4MDQgMCAwIDAgMCAwLjA3MDU4ODIgMCAwIDAgMC4wNiAwIi8+CiAgICAgICAgICAgIDxmZUJsZW5kIG1vZGU9Im5vcm1hbCIgaW4yPSJCYWNrZ3JvdW5kSW1hZ2VGaXgiIHJlc3VsdD0iZWZmZWN0MV9kcm9wU2hhZG93XzI1NjNfMjMxMiIvPgogICAgICAgICAgICA8ZmVDb2xvck1hdHJpeCBpbj0iU291cmNlQWxwaGEiIHR5cGU9Im1hdHJpeCIgdmFsdWVzPSIwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCAxMjcgMCIgcmVzdWx0PSJoYXJkQWxwaGEiLz4KICAgICAgICAgICAgPGZlT2Zmc2V0IGR5PSIxIi8+CiAgICAgICAgICAgIDxmZUdhdXNzaWFuQmx1ciBzdGREZXZpYXRpb249IjEuNSIvPgogICAgICAgICAgICA8ZmVDb2xvck1hdHJpeCB0eXBlPSJtYXRyaXgiIHZhbHVlcz0iMCAwIDAgMCAwLjAzOTIxNTcgMCAwIDAgMCAwLjA1MDk4MDQgMCAwIDAgMCAwLjA3MDU4ODIgMCAwIDAgMC4xIDAiLz4KICAgICAgICAgICAgPGZlQmxlbmQgbW9kZT0ibm9ybWFsIiBpbjI9ImVmZmVjdDFfZHJvcFNoYWRvd18yNTYzXzIzMTIiIHJlc3VsdD0iZWZmZWN0Ml9kcm9wU2hhZG93XzI1NjNfMjMxMiIvPgogICAgICAgICAgICA8ZmVDb2xvck1hdHJpeCBpbj0iU291cmNlQWxwaGEiIHR5cGU9Im1hdHJpeCIgdmFsdWVzPSIwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCAxMjcgMCIgcmVzdWx0PSJoYXJkQWxwaGEiLz4KICAgICAgICAgICAgPGZlTW9ycGhvbG9neSByYWRpdXM9IjAuNSIgb3BlcmF0b3I9ImVyb2RlIiBpbj0iU291cmNlQWxwaGEiIHJlc3VsdD0iZWZmZWN0M19kcm9wU2hhZG93XzI1NjNfMjMxMiIvPgogICAgICAgICAgICA8ZmVPZmZzZXQgZHk9IjEiLz4KICAgICAgICAgICAgPGZlR2F1c3NpYW5CbHVyIHN0ZERldmlhdGlvbj0iMC41Ii8+CiAgICAgICAgICAgIDxmZUNvbXBvc2l0ZSBpbjI9ImhhcmRBbHBoYSIgb3BlcmF0b3I9Im91dCIvPgogICAgICAgICAgICA8ZmVDb2xvck1hdHJpeCB0eXBlPSJtYXRyaXgiIHZhbHVlcz0iMCAwIDAgMCAwLjAzOTIxNTcgMCAwIDAgMCAwLjA1MDk4MDQgMCAwIDAgMCAwLjA3MDU4ODIgMCAwIDAgMC4xMyAwIi8+CiAgICAgICAgICAgIDxmZUJsZW5kIG1vZGU9Im5vcm1hbCIgaW4yPSJlZmZlY3QyX2Ryb3BTaGFkb3dfMjU2M18yMzEyIiByZXN1bHQ9ImVmZmVjdDNfZHJvcFNoYWRvd18yNTYzXzIzMTIiLz4KICAgICAgICAgICAgPGZlQmxlbmQgbW9kZT0ibm9ybWFsIiBpbj0iU291cmNlR3JhcGhpYyIgaW4yPSJlZmZlY3QzX2Ryb3BTaGFkb3dfMjU2M18yMzEyIiByZXN1bHQ9InNoYXBlIi8+CiAgICAgICAgICAgIDxmZUNvbG9yTWF0cml4IGluPSJTb3VyY2VBbHBoYSIgdHlwZT0ibWF0cml4IiB2YWx1ZXM9IjAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDAgMCAwIDEyNyAwIiByZXN1bHQ9ImhhcmRBbHBoYSIvPgogICAgICAgICAgICA8ZmVPZmZzZXQgZHk9Ii0wLjUiLz4KICAgICAgICAgICAgPGZlR2F1c3NpYW5CbHVyIHN0ZERldmlhdGlvbj0iMC4yNSIvPgogICAgICAgICAgICA8ZmVDb21wb3NpdGUgaW4yPSJoYXJkQWxwaGEiIG9wZXJhdG9yPSJhcml0aG1ldGljIiBrMj0iLTEiIGszPSIxIi8+CiAgICAgICAgICAgIDxmZUNvbG9yTWF0cml4IHR5cGU9Im1hdHJpeCIgdmFsdWVzPSIwIDAgMCAwIDAuMDM5MjE1NyAwIDAgMCAwIDAuMDUwOTgwNCAwIDAgMCAwIDAuMDcwNTg4MiAwIDAgMCAwLjEgMCIvPgogICAgICAgICAgICA8ZmVCbGVuZCBtb2RlPSJub3JtYWwiIGluMj0ic2hhcGUiIHJlc3VsdD0iZWZmZWN0NF9pbm5lclNoYWRvd18yNTYzXzIzMTIiLz4KICAgICAgICA8L2ZpbHRlcj4KICAgIDwvZGVmcz4KPC9zdmc+">
+                </a>
+                <!-- https://www.webshare.io/favicon.png -->
+                <a href="https://www.webshare.io/?referral_code=n5rqklque7k6" target="_blank" rel="sponsored noopener noreferrer" aria-label="Webshare (opens in browser)" data-tip="Webshare">
+                    <img alt="" width="18" height="18" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAAM1BMVEUAAAAgr48Yr5cbtZUcs5Mas5MbspUZtJQas5Mbs5Uas5QatJQbs5Mas5Qas5QaspQas5RwYtjaAAAAEHRSTlMAECAwQFBgcICQoLDA0ODwVOCoyAAAAJ9JREFUOMvtk1EOwyAMQw00kNJSfP/T9qMhsB2g0qTlK3IeNhIBeKNCVhXrk2qJX/PUSbIFANhJkhkAUC7yEiB0kiRPAPq0FGepKCYyAcayAXHIOEenSHTVzT6A7Q/8DhAWYD73PgHfB0a3yMhDrEBdYIitnB/rcfraWj4lQ2xhXo1VNic8pMsMIev02K5nPpJJS1/+RlGVYJF6HCp4sW7qQSWDer5HcgAAAABJRU5ErkJggg==">
+                </a>
+                <!-- https://www.novada.com/favicon.ico -->
+                <a href="https://www.novada.com/?referral_code=L5zj3D1" target="_blank" rel="sponsored noopener noreferrer" aria-label="Novada (opens in browser)" data-tip="Novada">
+                    <img alt="" width="18" height="18" src="data:image/png;base64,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">
+                </a>
+                <!-- https://www.proxy-cheap.com/favicon.ico -->
+                <a href="https://app.proxy-cheap.com/r/EAyE3Q" target="_blank" rel="sponsored noopener noreferrer" aria-label="Proxy-Cheap (opens in browser)" data-tip="Proxy-Cheap">
+                    <img alt="" width="18" height="18" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAGSSURBVFhHzZfNbcMwDIVzcGbKAN3AHqJT9NJtukMOXcFAN/ElgJ2keHZZMM8kRf806APewZZEfqJkQzocSMf6+lo1w7mq+66q+/tO7hATsTnfr47N/VTVfWsM3tstclnJL0bnv/LlAWLtzF/ehtH8Pul2mj3WfN5oGsk+v26jLb1/XBcBjXviZ8PNGtkInhX68njTzXBG+cPdLrNeKoxJVKMDAL988BYBguOxQ4Co7AiO9qgPVFoOF6AUWJe3tETRUuwCUFK0FC5ARvIf0LKqsQuAzFgnkPXlZ+4HcfwQwJqVbpflkYSSTPdhAG8fpACsAPys33Nya7zYBIAjyeeXHcMV3Awg0v2tqoks2CKAVUZIfkBSUl1a69P1Sl8E8Gak+wgkl1g+T45p2QWAuQo6Ec82m5AdAsAs2YAR3BIXAbylsMRjMy4CwFxuTzwu4xQAnIHgMRmnAeAIIvrWIwMgPJKxPYiVAF36UKrNECuTT4fSJcdybYFYnVyO5VsuJhs9XUz+xdVMQTyjEvPLqdazr+ffb8alLaGARCQAAAAASUVORK5CYII=">
+                </a>
+                <!-- https://iproyal.com/favicon.svg -->
+                <a href="https://iproyal.com/?r=1938144" target="_blank" rel="sponsored noopener noreferrer" aria-label="IPRoyal (opens in browser)" data-tip="IPRoyal">
+                    <img alt="" width="18" height="18" src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNTAwIiBoZWlnaHQ9IjUwMCIgdmlld0JveD0iMCAwIDUwMCA1MDAiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxyZWN0IHdpZHRoPSI1MDAiIGhlaWdodD0iNTAwIiByeD0iMTYiIGZpbGw9IiMwMDQwNDciLz4KPHBhdGggZD0iTTI3Ny44ODMgMzY5Ljk5OEw0MjIuNTY3IDE3NC44MjRDNDI2Ljc4NyAxNjkuMTIzIDQzNS43NjIgMTcyLjEyOCA0MzUuNzYyIDE3OS4yMTVWMzY5Ljk5OEgyNzcuODgzWiIgZmlsbD0iIzI3RDlFNSIgZmlsbC1vcGFjaXR5PSIwLjY1Ii8+CjxwYXRoIGQ9Ik0yMjIuODggMzY5Ljk5OEw3OC4xOTUgMTc0LjgyNEM3My45NzU3IDE2OS4xMjMgNjUgMTcyLjEyOCA2NSAxNzkuMjE1VjM2OS45OThIMjIyLjg4WiIgZmlsbD0iIzI3RDlFNSIgZmlsbC1vcGFjaXR5PSIwLjY1Ii8+CjxwYXRoIGQ9Ik0yNTAuMzgyIDMzMy4wNjFMMjc3Ljc2OSAzNzBINDM1Ljc2NEwyNjIuMTE5IDEzNS45MjJDMjU2LjI1MSAxMjguMDI2IDI0NC40NzUgMTI4LjAyNiAyMzguNjA2IDEzNS45MjJMNjUgMzcwSDIyMi45OTVMMjUwLjM4MiAzMzMuMDYxWiIgZmlsbD0iIzI3RDlFNSIgZmlsbC1vcGFjaXR5PSIwLjkiLz4KPC9zdmc+Cg==">
+                </a>
+            </div>
+        </div>
+    </template>
 
     <script src="/app.js" defer></script>
 </body>

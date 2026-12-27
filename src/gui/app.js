@@ -10,6 +10,7 @@
     const state = {
         snapshot: null,
         sessions: new Map(),
+        openingAtLaunch: new Set(),
         selectedId: null,
         view: 'sessions',
         topic: 'playback',
@@ -22,6 +23,7 @@
         confirmRemove: null,
         onboardingStep: 1,
         onboardingChannel: '',
+        recentChoices: [],
         pointerTipTimer: null,
         tooltipTarget: null,
         toasts: [],
@@ -154,6 +156,7 @@
     function removeToast(entry, immediate = false) {
         if (!entry || entry.removed) return;
         entry.removed = true;
+        if (entry.el.contains(state.tooltipTarget)) hideTooltip();
         if (entry.timer) clearTimeout(entry.timer);
         if (entry.pausedRemaining != null) entry.pausedRemaining = null;
         const finish = () => {
@@ -270,7 +273,7 @@
 
     function showTooltip(target) {
         const text = target.getAttribute('data-tip');
-        if (!text || !target.isConnected || !target.getClientRects().length) return;
+        if (!text || !target.isConnected || target.closest('.toast.closing') || !target.getClientRects().length) return;
         state.tooltipTarget = target;
         tooltip.textContent = text;
         tooltip.hidden = false;
@@ -283,7 +286,9 @@
         if (top < 8) top = rect.bottom + 8;
         tooltip.style.left = `${Math.round(left)}px`;
         tooltip.style.top = `${Math.round(top)}px`;
-        requestAnimationFrame(() => tooltip.classList.add('show'));
+        requestAnimationFrame(() => {
+            if (state.tooltipTarget === target) tooltip.classList.add('show');
+        });
     }
 
     function hideTooltip() {
@@ -494,9 +499,9 @@
         }
         $('#view-sessions').hidden = view !== 'sessions';
         $('#view-settings').hidden = view !== 'settings';
+        renderOnboarding();
         if (view === 'settings') renderSettings();
         else {
-            renderOnboarding();
             renderSessions();
             renderDetail();
         }
@@ -525,18 +530,64 @@
         state.lastViewerString = next;
     }
 
-    function viewerSourceText() {
-        if (!state.snapshot) return '';
+    function renderViewerAge() {
         const { viewerCount, viewerCountAt } = state.snapshot;
-        if (viewerCount == null || !Number.isFinite(Number(viewerCount))) {
-            return 'Waiting for the Twitch viewer count';
+        const available = viewerCount != null && Number.isFinite(Number(viewerCount));
+        $('#viewer-update').hidden = !available || !viewerCountAt;
+        const button = $('#viewer-refresh');
+        if (!button.hasAttribute('aria-busy') && available && viewerCountAt) {
+            button.textContent = `Updated ${formatAge(viewerCountAt)}`;
+            button.setAttribute('aria-label', `Refresh viewer count. ${button.textContent}`);
         }
-        const age = viewerCountAt ? ` · Updated ${formatAge(viewerCountAt)}` : '';
-        return `${Number(viewerCount) === 1 ? 'viewer' : 'viewers'} · Twitch PubSub${age}`;
     }
 
-    function renderAvatar(channel) {
-        const avatar = $('#channel-avatar');
+    async function refreshViewer() {
+        const button = $('#viewer-refresh');
+        if (button.hasAttribute('aria-busy') || !state.snapshot) return;
+        const { channel } = state.snapshot;
+        hideTooltip();
+        button.setAttribute('aria-busy', 'true');
+        button.textContent = 'Updating…';
+        try {
+            const latest = await api('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+            const current = state.snapshot;
+            if (current.channel !== channel) return;
+            if (latest?.channel !== channel || latest.viewerCount == null || !Number.isFinite(Number(latest.viewerCount))) {
+                throw new Error('No viewer count is available for this channel yet.');
+            }
+            // A live update may have arrived while this request was in flight.
+            if (new Date(latest.viewerCountAt) < new Date(current.viewerCountAt)) return;
+            if (latest.viewerCountAt === current.viewerCountAt && latest.viewerCount === current.viewerCount) {
+                showToast({ title: 'No newer viewer count yet', key: 'viewer-current' });
+                return;
+            }
+            current.viewerCount = latest.viewerCount;
+            current.viewerCountAt = latest.viewerCountAt || current.viewerCountAt;
+            renderViewer();
+        } catch (err) {
+            errorToast('Couldn’t refresh the viewer count', err.message, refreshViewer);
+        } finally {
+            button.removeAttribute('aria-busy');
+            renderViewerAge();
+        }
+    }
+
+    const avatarSources = new Map();
+
+    async function twitchPhoto(login) {
+        try {
+            const response = await fetch(`https://decapi.me/twitch/avatar/${login}`, {
+                credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(5000),
+            });
+            if (response.ok) {
+                const url = (await response.text()).trim();
+                if (url.startsWith('https://static-cdn.jtvnw.net/')) return url;
+            }
+        } catch { /* Use the existing avatar service if the lookup is unavailable. */ }
+        return `https://unavatar.io/twitch/${login}?fallback=false`;
+    }
+
+    async function renderAvatar(channel, avatar = $('#channel-avatar')) {
         const login = channel.trim().replace(/^@/, '').toLowerCase();
         if (avatar.dataset.login === login) return;
         avatar.dataset.login = login;
@@ -544,7 +595,10 @@
         avatar.textContent = login.charAt(0).toUpperCase();
         if (!/^[a-z0-9_]{1,25}$/.test(login)) return;
 
-        // Keep the initial in place until the photo for this channel loads.
+        // Reuse the lookup across recent choices, the count prompt, and the dashboard.
+        if (!avatarSources.has(login)) avatarSources.set(login, twitchPhoto(login));
+        const src = await avatarSources.get(login);
+        if (avatar.dataset.login !== login) return;
         const photo = new Image();
         photo.alt = '';
         photo.referrerPolicy = 'no-referrer';
@@ -553,7 +607,7 @@
         photo.onload = () => {
             if (avatar.dataset.login === login) avatar.replaceChildren(photo);
         };
-        photo.src = `https://unavatar.io/twitch/${login}?fallback=false`;
+        photo.src = src;
     }
 
     function renderViewer() {
@@ -563,7 +617,10 @@
         renderAvatar(channel);
         $('#channel-title').textContent = channel ? channel : 'No channel yet';
         renderRollingNumber(snap.viewerCount);
-        $('#viewer-source').textContent = viewerSourceText();
+        $('#viewer-source').textContent = state.lastViewerString === null
+            ? 'Waiting for the Twitch viewer count'
+            : Number(snap.viewerCount) === 1 ? 'viewer' : 'viewers';
+        renderViewerAge();
         document.title = channel ? `${channel} · Tonka ViewBot` : 'Tonka ViewBot';
     }
 
@@ -651,6 +708,7 @@
         const list = sessionList();
         renderHeatmap(list);
         $('#session-count').textContent = formatNumber(list.length);
+        if (state.openingAtLaunch.size) syncLaunchSpinner();
     }
 
     function selectSession(target) {
@@ -978,7 +1036,108 @@
         });
     }
 
-    /* Header resource summary */
+    /* Footer */
+
+    function bindProjectLinks() {
+        const github = $('#github-link');
+        const repo = new URL(github.href).pathname.slice(1);
+        const star = $('#star-link');
+        const count = $('#star-count');
+        const updates = $('#check-updates');
+        let notice;
+        let returning = false;
+
+        async function readGitHub(path = '') {
+            const response = await fetch(`https://api.github.com/repos/${repo}${path}`, {
+                credentials: 'omit',
+                referrerPolicy: 'no-referrer',
+                cache: 'no-store',
+                signal: AbortSignal.timeout(8000),
+            });
+            if (!response.ok) throw new Error('GitHub unavailable', { cause: response.status });
+            return response.json();
+        }
+
+        async function updateCount() {
+            try {
+                const { stargazers_count: total } = await readGitHub();
+                if (!Number.isSafeInteger(total) || total < 0) return;
+                count.textContent = formatNumber(total);
+                count.hidden = false;
+                star.setAttribute('aria-description', `${count.textContent} ${total === 1 ? 'star' : 'stars'} on GitHub`);
+            } catch {
+                // Keep the last known count, or just the link if GitHub is offline.
+            }
+        }
+
+        // Git identifies a blob by its byte length and contents. Keep local files on this machine.
+        async function fileMatches(name, expected) {
+            const response = await fetch(name === 'index.html' ? '/' : '/' + name, { cache: 'no-store' });
+            if (!response.ok) throw new Error('Local file unavailable');
+            const text = await response.text();
+            const encoder = new TextEncoder();
+            async function blobId(source) {
+                const size = encoder.encode(source).byteLength;
+                const bytes = encoder.encode(`blob ${size}\0${source}`);
+                const digest = await crypto.subtle.digest('SHA-1', bytes);
+                return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+            }
+            if (await blobId(text) === expected) return true;
+            // Git on Windows may have converted the checkout to CRLF.
+            return text.includes('\r\n') && await blobId(text.replaceAll('\r\n', '\n')) === expected;
+        }
+
+        async function checkForUpdates() {
+            if (updates.hasAttribute('aria-busy')) return;
+            updates.setAttribute('aria-busy', 'true');
+            removeToast(notice, true);
+            hideTooltip();
+            try {
+                const history = await readGitHub('/commits?path=src%2Fgui&per_page=1');
+                if (Array.isArray(history) && !history.length) {
+                    notice = showToast({ title: 'No desktop build published yet' });
+                    return;
+                }
+                const revision = history[0]?.sha;
+                if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error('Missing revision');
+                const files = await readGitHub(`/contents/src/gui?ref=${revision}`);
+                const assets = ['index.html', 'styles.css', 'tokens.css', 'app.js'];
+                const matches = await Promise.all(assets.map(name => {
+                    const published = files.find(file => file.name === name && file.type === 'file');
+                    return published && fileMatches(name, published.sha);
+                }));
+                notice = matches.every(Boolean)
+                    ? showToast({ title: 'Desktop UI is up to date' })
+                    : showToast({
+                        title: 'A different desktop build is available',
+                        text: 'Local edits can also cause differences.',
+                        actionLabel: 'View changes',
+                        onAction: () => window.open(`${github.href}/commits/${revision}/src/gui`, '_blank', 'noopener,noreferrer'),
+                    });
+            } catch (error) {
+                notice = showToast({
+                    kind: 'error',
+                    title: 'Couldn’t check for updates',
+                    text: [403, 429].includes(error.cause) ? 'GitHub is limiting requests. Try again later.' : 'Check your connection and try again.',
+                    actionLabel: 'Try again',
+                    onAction: checkForUpdates,
+                });
+            } finally {
+                updates.removeAttribute('aria-busy');
+            }
+        }
+
+        updates.addEventListener('click', checkForUpdates);
+        for (const link of [github, star]) {
+            link.addEventListener('click', () => { returning = true; });
+        }
+        window.addEventListener('focus', () => {
+            if (!returning) return;
+            returning = false;
+            updateCount();
+        });
+        updateCount();
+    }
 
     function renderResources() {
         const snap = state.snapshot;
@@ -1015,6 +1174,9 @@
 
     function writeConfig(patch) {
         const run = async () => {
+            // A list edit must include earlier additions and any field that just blurred.
+            if (typeof patch === 'function') patch = patch();
+            if (!patch) return state.snapshot.config;
             // Zero removes the legacy count limit. Memory and its enforcement policy still apply.
             if ((patch.sessions != null || patch.limits) && Number(configValue('limits.maxSessions')) > 0) {
                 patch = { ...patch, limits: { ...patch.limits, maxSessions: 0 } };
@@ -1025,6 +1187,7 @@
             if (state.view === 'settings') {
                 // A successful retry can arrive after the original switch rolled back.
                 syncSettingOptions($('#settings-content'));
+                syncSiteButtons();
                 state.renderedSettingsConfig = JSON.stringify(result.config);
                 state.renderedSettingsTopic = state.topic;
             }
@@ -1100,7 +1263,49 @@
         activityRows = rows;
     }
 
-    /* Add one session to the current channel. */
+    /* The last heatmap tile doubles as the loading indicator. */
+
+    function setAddingSessions(count) {
+        const button = $('#open-add');
+        const label = count > 1 ? `Starting ${formatNumber(count)} sessions…` : 'Starting session…';
+        if (count) {
+            hideTooltip();
+            button.setAttribute('aria-busy', 'true');
+            button.setAttribute('aria-disabled', 'true');
+        } else {
+            button.removeAttribute('aria-busy');
+            button.removeAttribute('aria-disabled');
+        }
+        button.dataset.tip = count ? label : 'Add session';
+        button.setAttribute('aria-label', button.dataset.tip);
+        if (state.tooltipTarget === button) showTooltip(button);
+    }
+
+    function syncLaunchSpinner() {
+        for (const id of state.openingAtLaunch) {
+            const session = state.sessions.get(id);
+            if (!session || statusInfo(session).key !== 'opening') state.openingAtLaunch.delete(id);
+        }
+        if (!state.openingAtLaunch.size) setAddingSessions(0);
+    }
+
+    async function startInitialSessions(channel, count) {
+        const existing = new Set(state.sessions.keys());
+        setAddingSessions(count);
+        try {
+            const result = await api('/api/sessions', { method: 'POST', body: { count, channel } });
+            // The response can arrive before the final session events.
+            const ids = Array.isArray(result?.added)
+                ? result.added.map(item => item?.id ?? item)
+                : [...state.sessions.keys()].filter(id => !existing.has(id));
+            if (ids.some(id => !state.sessions.has(id))) await pollStatus();
+            state.openingAtLaunch = new Set(ids);
+        } catch (err) {
+            errorToast('Those sessions didn’t start', err.message || 'Try adding them from the dashboard.');
+        } finally {
+            syncLaunchSpinner();
+        }
+    }
 
     async function addSession() {
         const button = $('#open-add');
@@ -1110,9 +1315,7 @@
             errorToast('No channel selected', 'Choose a streamer at launch.');
             return;
         }
-        hideTooltip();
-        button.setAttribute('aria-busy', 'true');
-        button.setAttribute('aria-disabled', 'true');
+        setAddingSessions(1);
         try {
             // Older configurations can still have a saved count cap.
             if (Number(configValue('limits.maxSessions')) > 0) {
@@ -1129,15 +1332,121 @@
         } catch (err) {
             errorToast('Session not added', err.data?.errors?.join(' ') || err.message, addSession);
         } finally {
-            button.removeAttribute('aria-busy');
-            button.removeAttribute('aria-disabled');
+            setAddingSessions(0);
         }
     }
 
     /* Onboarding */
 
+    const historyKey = 'tonka.recent-streamers';
+    const historyLimit = 24;
+
+    function streamerLogin(input) {
+        const match = String(input || '').trim().match(/^(?:(?:https?:\/\/)?(?:(?:www|m)\.)?twitch\.tv\/)?@?([a-z0-9_]{1,25})\/?(?:[?#].*)?$/i);
+        return match ? match[1].toLowerCase() : '';
+    }
+
+    function validCount(value) {
+        return Number.isInteger(value) && value >= 0 && value <= 1000;
+    }
+
+    async function loadRecentChoices() {
+        try {
+            const entries = window.tonkaDesktop?.readLaunchHistory
+                ? await window.tonkaDesktop.readLaunchHistory()
+                : JSON.parse(localStorage.getItem(historyKey) || '[]');
+            if (!Array.isArray(entries)) return;
+            for (const entry of entries.slice(0, historyLimit)) {
+                const channel = streamerLogin(entry?.channel);
+                if (channel && validCount(entry.count)) state.recentChoices.push({ channel, count: entry.count });
+            }
+        } catch { /* Setup stays available when local history is unavailable. */ }
+    }
+
+    async function rememberChoice(channel, count) {
+        state.recentChoices = [
+            { channel, count },
+            ...state.recentChoices.filter(item => item.channel !== channel || item.count !== count),
+        ].slice(0, historyLimit);
+        try {
+            if (window.tonkaDesktop?.saveLaunchHistory) {
+                return await window.tonkaDesktop.saveLaunchHistory(state.recentChoices);
+            }
+            localStorage.setItem(historyKey, JSON.stringify(state.recentChoices));
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    function renderRecentStreamers() {
+        // Include the last saved streamer on the first launch after upgrading.
+        const previous = streamerLogin(state.snapshot.channel || configValue('channel'));
+        const previousCount = configValue('sessions');
+        if (previous && !state.recentChoices.some(item => item.channel === previous)) {
+            state.recentChoices.unshift({ channel: previous, count: validCount(previousCount) ? previousCount : 1 });
+            if (state.recentChoices.length > historyLimit) state.recentChoices.pop();
+        }
+        if (!state.recentChoices.length) return;
+        const list = $('#recent-streamer-list');
+        const shown = new Set();
+        const photos = new IntersectionObserver((entries, observer) => {
+            for (const entry of entries) {
+                if (!entry.isIntersecting) continue;
+                const row = entry.target;
+                observer.unobserve(row);
+                renderAvatar(row.dataset.streamer, $('.channel-avatar', row));
+            }
+        }, { root: list });
+        for (const { channel, count } of state.recentChoices) {
+            if (shown.has(channel)) continue;
+            shown.add(channel);
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'recent-streamer';
+            row.dataset.streamer = channel;
+            row.innerHTML = `
+                <span class="channel-avatar" aria-hidden="true">${esc(channel[0].toUpperCase())}</span>
+                <span class="recent-name">${esc(channel)}</span>
+                <span class="recent-total">${formatNumber(count)} ${count === 1 ? 'session' : 'sessions'}</span>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
+            list.append(row);
+            photos.observe(row);
+        }
+        $('#recent-streamers').hidden = false;
+    }
+
+    function syncRecentCounts() {
+        const selected = $('#onboarding-count').valueAsNumber;
+        for (const button of $$('#recent-count-list button')) {
+            button.setAttribute('aria-pressed', String(Number(button.dataset.count) === selected));
+        }
+    }
+
+    function prepareCountStep(channel) {
+        const input = $('#onboarding-count');
+        const recent = state.recentChoices;
+        const last = recent.find(item => item.channel === channel);
+        if (channel !== state.onboardingChannel) {
+            input.value = String(last?.count ?? recent[0]?.count ?? configValue('sessions') ?? 1);
+        }
+        state.onboardingChannel = channel;
+        state.onboardingStep = 2;
+        $('#onboarding-step-text').textContent = `twitch.tv/${channel}`;
+        renderAvatar(channel, $('#onboarding-avatar'));
+
+        const counts = new Set(recent.filter(item => item.channel === channel).map(item => item.count));
+        for (const { count } of recent) counts.add(count);
+        $('#recent-counts').hidden = !counts.size;
+        $('#recent-count-list').innerHTML = [...counts].map(count =>
+            `<button type="button" data-count="${count}">${formatNumber(count)}</button>`
+        ).join('');
+        syncRecentCounts();
+    }
+
     function onboardingActive() {
-        return Boolean(state.snapshot && !state.snapshot.channel && state.sessions.size === 0);
+        // A saved channel is a suggestion. Only confirming this launch completes setup.
+        return state.onboardingStep !== 0;
     }
 
     function renderOnboarding() {
@@ -1155,26 +1464,30 @@
         }
         onboarding.hidden = false;
         dashboard.hidden = true;
-        const channelForm = $('#onboarding-channel-form');
-        const countForm = $('#onboarding-count-form');
-        if (state.onboardingStep === 1) {
-            channelForm.hidden = false;
-            countForm.hidden = true;
-        } else {
-            channelForm.hidden = true;
-            countForm.hidden = false;
-            $('#onboarding-step-text').textContent = `twitch.tv/${state.onboardingChannel}`;
-            const countInput = $('#onboarding-count');
-            if (!countInput.dataset.touched) countInput.value = String(state.snapshot.config.sessions ?? 1);
-        }
+        $('#onboarding-channel-form').hidden = state.onboardingStep !== 1;
+        $('#onboarding-count-form').hidden = state.onboardingStep !== 2;
     }
 
     function bindOnboarding() {
         let validationToast;
+        $('#recent-streamer-list').addEventListener('click', event => {
+            const button = event.target.closest('[data-streamer]');
+            if (!button) return;
+            $('#onboarding-channel').value = button.dataset.streamer;
+            $('#onboarding-channel-form').requestSubmit();
+        });
+        $('#recent-count-list').addEventListener('click', event => {
+            const button = event.target.closest('[data-count]');
+            if (!button) return;
+            removeToast(validationToast);
+            $('#onboarding-count').value = button.dataset.count;
+            syncRecentCounts();
+        });
+        $('#onboarding-count').addEventListener('input', syncRecentCounts);
         $('#onboarding-channel-form').addEventListener('submit', (event) => {
             event.preventDefault();
             const input = $('#onboarding-channel');
-            const value = input.value.trim().replace(/^https?:\/\/(www\.)?twitch\.tv\//i, '').replace(/^\/+|\/+$/g, '');
+            const value = streamerLogin(input.value);
             if (!value) {
                 shake(input);
                 validationToast = showToast({ title: 'Enter a streamer name', text: 'Use a Twitch username or link.', kind: 'error' });
@@ -1182,8 +1495,7 @@
                 return;
             }
             removeToast(validationToast);
-            state.onboardingChannel = value;
-            state.onboardingStep = 2;
+            prepareCountStep(value);
             renderOnboarding();
             requestAnimationFrame(() => {
                 const count = $('#onboarding-count');
@@ -1194,7 +1506,6 @@
         $('#onboarding-back').addEventListener('click', () => {
             removeToast(validationToast);
             state.onboardingStep = 1;
-            $('#onboarding-count').dataset.touched = '';
             renderOnboarding();
             requestAnimationFrame(() => $('#onboarding-channel').focus());
         });
@@ -1214,21 +1525,22 @@
             const label = $('.btn-label', startBtn);
             const previousLabel = label.textContent;
             startBtn.classList.add('loading');
+            $('#onboarding-count-form').inert = true;
             label.textContent = 'Starting';
             try {
                 const channel = state.onboardingChannel;
                 const config = await writeConfig({ channel, sessions: count });
+                const remembered = await rememberChoice(channel, count);
+                state.onboardingStep = 0;
                 applySnapshot({ ...state.snapshot, channel: config.channel || channel, config });
+                if (!remembered) showToast({ title: 'Couldn’t save recent choices on this device' });
                 showToast({ title: 'Channel saved', text: count > 0 ? `Opening ${count} ${count === 1 ? 'session' : 'sessions'} now.` : 'Add sessions whenever you are ready.' });
-                if (count > 0) {
-                    api('/api/sessions', { method: 'POST', body: { count, channel } }).catch((err) => {
-                        errorToast('Those sessions didn’t start', err.message || 'Try adding them from the dashboard.', () => {});
-                    });
-                }
+                if (count > 0) void startInitialSessions(channel, count);
             } catch (err) {
                 shake(countInput);
                 errorToast('Your channel wasn’t saved', err.message || 'Check the local status server and try again.');
             } finally {
+                $('#onboarding-count-form').inert = false;
                 startBtn.classList.remove('loading');
                 label.textContent = previousLabel;
             }
@@ -1248,12 +1560,13 @@
             </section>`;
     }
 
-    function settingRow(title, desc, controlHtml) {
+    function settingRow(title, desc, controlHtml, extraInfoHtml = '') {
         return `
             <div class="setting-row">
                 <div class="setting-info">
                     <div class="setting-title">${esc(title)}</div>
                     <div class="setting-desc">${esc(desc)}</div>
+                    ${extraInfoHtml}
                 </div>
                 <div class="setting-control">${controlHtml}</div>
             </div>`;
@@ -1294,7 +1607,7 @@
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
                     <span>Add entry</span>
                 </button>
-                ${rows || `<p class="pane-note" data-list-empty>None added yet.</p>`}
+                ${rows}
                 <p class="field-hint">${esc(placeholder)}</p>
             </div>`;
     }
@@ -1327,6 +1640,141 @@
             }
         }
         return { ok: true };
+    }
+
+    /* Web proxy site picker */
+
+    const sitePicker = $('#site-picker');
+    const siteSearch = $('#site-search');
+    const siteResults = $('#site-results');
+    const siteMessage = $('#site-list-message');
+    const addingSites = new Set();
+    let siteRequest = 0;
+
+    function siteKey(raw) {
+        const value = typeof raw === 'string' ? raw.trim() : '';
+        if (!value || /\s/.test(value)) return '';
+        try {
+            const url = new URL(value.includes('://') ? value : `https://${value}`);
+            if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) return '';
+            return url.host.replace(/^www\./, '') + url.pathname.replace(/\/+$/, '') + url.search;
+        } catch {
+            return '';
+        }
+    }
+
+    function syncSiteButtons() {
+        if (!sitePicker.open) return;
+        const saved = new Set((configValue('webProxySites') || []).map(siteKey));
+        for (const button of $$('[data-add-site]', siteResults)) {
+            const key = siteKey(button.dataset.addSite);
+            const added = saved.has(key);
+            const pending = !added && addingSites.has(key);
+            const label = added ? 'Added' : pending ? 'Adding…' : 'Add';
+            button.disabled = added || pending;
+            button.classList.toggle('added', added);
+            button.setAttribute('aria-label', `${label} ${button.dataset.siteName}`);
+            button.textContent = label;
+        }
+    }
+
+    function filterSiteList() {
+        if (!siteResults.childElementCount) return;
+        const query = siteSearch.value.trim().toLowerCase();
+        let matches = 0;
+        for (const row of siteResults.children) {
+            row.hidden = !row.firstElementChild.textContent.toLowerCase().includes(query);
+            if (!row.hidden) matches++;
+        }
+        siteResults.scrollTop = 0;
+        siteMessage.hidden = matches > 0;
+        siteMessage.textContent = 'No matching sites';
+    }
+
+    async function openSiteList() {
+        if (sitePicker.open) return;
+        const request = ++siteRequest;
+        hideTooltip();
+        siteSearch.value = '';
+        siteSearch.placeholder = 'Search sites';
+        siteResults.replaceChildren();
+        siteMessage.textContent = 'Loading sites…';
+        siteMessage.hidden = false;
+        // Native dialogs make content outside the top layer inert, including toast actions.
+        sitePicker.append(toastRegion, tooltip);
+        sitePicker.showModal();
+        try {
+            const sites = window.tonkaDesktop
+                ? await window.tonkaDesktop.listWebProxySites()
+                : JSON.parse($('#bundled-site-list').textContent);
+            if (!sitePicker.open || request !== siteRequest) return;
+            const seen = new Set();
+            const rows = [];
+            for (const site of sites) {
+                const key = siteKey(site?.url);
+                if (!key || seen.has(key)) continue;
+                seen.add(key);
+                const name = site.name || key;
+                rows.push(`
+                    <li class="site-result">
+                        <div><strong>${esc(name)}</strong><span>${esc(site.url)}</span></div>
+                        <button class="btn soft sm" type="button" data-add-site="${esc(site.url)}" data-site-name="${esc(name)}">Add</button>
+                    </li>`);
+            }
+            siteResults.innerHTML = rows.join('');
+            if (!rows.length) {
+                siteMessage.textContent = 'No sites available';
+                return;
+            }
+            siteSearch.placeholder = `Search ${rows.length} ${rows.length === 1 ? 'site' : 'sites'}`;
+            syncSiteButtons();
+            filterSiteList();
+        } catch {
+            if (request === siteRequest) siteMessage.textContent = 'Couldn’t load webProxySites.json. Reopen the list to retry.';
+        }
+    }
+
+    async function addWebSite(button) {
+        const url = button.dataset.addSite;
+        const key = siteKey(url);
+        if (!key || button.disabled || addingSites.has(key)) return;
+        addingSites.add(key);
+        syncSiteButtons();
+        try {
+            await saveConfigPatch(() => {
+                const current = configValue('webProxySites') || [];
+                if (current.some(value => siteKey(value) === key)) return null;
+                return { webProxySites: [...current, url] };
+            }, {
+                control: button,
+                onSuccess: () => {
+                    if (state.view === 'settings' && state.topic === 'proxies') renderSettings();
+                },
+            });
+        } finally {
+            addingSites.delete(key);
+            syncSiteButtons();
+        }
+    }
+
+    function bindSitePicker() {
+        $('#settings-content').addEventListener('click', event => {
+            if (event.target.closest('#open-site-list')) openSiteList();
+        });
+        siteSearch.addEventListener('input', filterSiteList);
+        siteResults.addEventListener('click', event => {
+            const button = event.target.closest('[data-add-site]');
+            if (button) addWebSite(button);
+        });
+        $('#close-site-list').addEventListener('click', () => sitePicker.close());
+        sitePicker.addEventListener('click', event => {
+            if (event.target === sitePicker) sitePicker.close();
+        });
+        sitePicker.addEventListener('close', () => {
+            hideTooltip();
+            document.body.append(toastRegion, tooltip);
+            $('#open-site-list')?.focus({ preventScroll: true });
+        });
     }
 
     function syncSettingOptions(root) {
@@ -1380,8 +1828,18 @@
             ].join(''));
         } else if (topic === 'proxies') {
             html = settingsShell('Proxies', '', [
-                settingRow('Custom proxies', 'HTTP or SOCKS addresses applied per Chrome instance with --proxy-server and assigned round-robin to new sessions. Usernames and passwords aren’t supported by Chrome’s command line.', listEditorHtml('proxies', config.proxies, 'e.g. socks5://203.0.113.10:1080')),
-                settingRow('Web proxy sites', 'Rotating sites that receive the channel URL submission before the tab opens the real Twitch page.', listEditorHtml('webProxySites', config.webProxySites, 'e.g. https://www.croxyproxy.com/')),
+                settingRow(
+                    'Custom proxies',
+                    'HTTP or SOCKS addresses applied per Chrome instance with --proxy-server and assigned round-robin to new sessions. Usernames and passwords aren’t supported by Chrome’s command line.',
+                    listEditorHtml('proxies', config.proxies, 'e.g. socks5://203.0.113.10:1080'),
+                    $('#proxy-recommendations').innerHTML,
+                ),
+                settingRow(
+                    'Web proxy sites',
+                    'Rotating sites that receive the channel URL submission before the tab opens the real Twitch page.',
+                    listEditorHtml('webProxySites', config.webProxySites, 'e.g. https://www.croxyproxy.com/'),
+                    $('#site-list-trigger').innerHTML,
+                ),
             ].join(''));
         } else if (topic === 'optimizations') {
             const opt = config.optimizations;
@@ -1405,6 +1863,7 @@
         state.renderedSettingsConfig = JSON.stringify(config);
         state.renderedSettingsTopic = topic;
         bindSettingsHandlers();
+        syncSiteButtons();
     }
 
     function bindSettingsHandlers() {
@@ -1532,20 +1991,6 @@
                     $('input', row).dataset.listIndex = index;
                 });
             };
-            const ensureEmpty = () => {
-                if (!$$('input[data-list-path]', listRoot).length) {
-                    if (!$('[data-list-empty]', listRoot)) {
-                        const p = document.createElement('p');
-                        p.className = 'pane-note';
-                        p.setAttribute('data-list-empty', '');
-                        p.textContent = 'None added yet.';
-                        $('[data-list-add]', listRoot).after(p);
-                    }
-                } else {
-                    const empty = $('[data-list-empty]', listRoot);
-                    if (empty) empty.remove();
-                }
-            };
             const saveValues = async (values, control, structural = false) => {
                 const check = validate(values);
                 if (!check.ok) {
@@ -1590,8 +2035,6 @@
             listRoot.addEventListener('click', async (event) => {
                 const addBtn = event.target.closest('[data-list-add]');
                 if (addBtn) {
-                    const empty = $('[data-list-empty]', listRoot);
-                    if (empty) empty.remove();
                     addBtn.insertAdjacentHTML('afterend', listRowHtml(path, '', 0, listRoot.dataset.placeholder));
                     const row = addBtn.nextElementSibling;
                     updateRowIndices();
@@ -1608,7 +2051,6 @@
                     row.dataset.removing = 'true';
                     row.remove();
                     updateRowIndices();
-                    ensureEmpty();
                     const values = collect().filter(Boolean);
                     const current = configValue(path) || [];
                     if (hadValue || JSON.stringify(values) !== JSON.stringify(current)) {
@@ -1688,6 +2130,7 @@
         if (!snapshot) return;
         const first = !state.snapshot;
         state.snapshot = snapshot;
+        if (first) renderRecentStreamers();
         syncSessionsFromSnapshot(snapshot.sessions || []);
         renderResources();
         renderOnboarding();
@@ -1766,7 +2209,7 @@
                         state.snapshot.viewerCount = payload.viewerCount;
                     }
                     state.snapshot.counts = payload.counts || state.snapshot.counts;
-                    renderViewer();
+                    if (!onboardingActive()) renderViewer();
                 }
             } catch {}
         });
@@ -1776,6 +2219,7 @@
                 if (state.snapshot) {
                     state.snapshot.config = config;
                     renderResources();
+                    syncSiteButtons();
                     if (Date.now() - state.lastConfigSaveAt < 1000) return;
                     if (state.view === 'settings') {
                         const active = document.activeElement;
@@ -1811,6 +2255,7 @@
     /* Global events */
 
     function bindGlobalEvents() {
+        $('#viewer-refresh').addEventListener('click', refreshViewer);
         $('#open-limits').addEventListener('click', () => {
             state.topic = 'limits';
             switchView('settings');
@@ -1836,6 +2281,11 @@
 
         document.addEventListener('keydown', (event) => {
             if (event.key === 'Escape') {
+                if (sitePicker.open) {
+                    event.preventDefault();
+                    sitePicker.close();
+                    return;
+                }
                 if (state.tooltipTarget || state.confirmRemove) event.preventDefault();
                 cancelRemove();
                 hideTooltip();
@@ -1858,8 +2308,6 @@
             hideTooltip();
         });
 
-        // Onboarding count input touches the value so we don't keep overwriting edits.
-        $('#onboarding-count').addEventListener('input', (event) => { event.target.dataset.touched = '1'; });
     }
 
     /* Tick */
@@ -1867,7 +2315,7 @@
     function tick() {
         if (!state.snapshot) return;
         if (!onboardingActive()) {
-            $('#viewer-source').textContent = viewerSourceText();
+            renderViewerAge();
             for (const el of $$('[data-age-value]')) {
                 const iso = el.dataset.ageValue;
                 if (iso) el.textContent = formatAge(iso);
@@ -1883,6 +2331,8 @@
         $('#open-add').addEventListener('click', addSession);
         bindOnboarding();
         bindSettingsTopicNav();
+        bindSitePicker();
+        await loadRecentChoices();
         await pollStatus();
         if (!state.snapshot) {
             $('.startup').dataset.failed = '';
@@ -1891,6 +2341,8 @@
             return;
         }
         document.body.classList.remove('starting');
+        if (matchMedia('(pointer: fine)').matches) $('#onboarding-channel').focus({ preventScroll: true });
+        bindProjectLinks();
         connectStream();
         state.pollTimer = setInterval(pollStatus, 15000);
         state.tickTimer = setInterval(tick, 1000);

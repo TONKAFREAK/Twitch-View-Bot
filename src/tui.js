@@ -1,5 +1,6 @@
 const { QUALITY_CHOICES } = require('./sessionControl');
 const { BANNER_LINES } = require('./banner');
+const { TerminalSetup } = require('./ui/terminalSetup');
 
 const C = {
     reset: '\x1b[0m',
@@ -30,7 +31,7 @@ const COL = {
 };
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
-const stripAnsi = (text) => String(text ?? '').replace(ANSI_RE, '');
+const stripAnsi = (text) => String(text ?? '').replace(ANSI_RE, '').replace(/\x1b\]1337;File=[^\x07]*\x07/g, '  ');
 const visibleLength = (text) => stripAnsi(text).length;
 const paint = (text, rgb) => `${C.fg(rgb)}${text}${C.fgOff}`;
 const bold = (text) => `${C.bold}${text}${C.boldOff}`;
@@ -218,6 +219,80 @@ function renderBanner(width, height, options = {}) {
         if (offset < 0 || offset >= block.length) return ' '.repeat(w);
         return block[offset];
     });
+}
+
+function renderSetup(setup, width, height) {
+    const fullWidth = Math.max(1, width);
+    const w = Math.min(54, Math.max(1, fullWidth - 4));
+    const pad = ' '.repeat(Math.floor((fullWidth - w) / 2));
+    const center = text => ' '.repeat(Math.max(0, Math.floor((fullWidth - visibleLength(text)) / 2))) + text;
+    const red = text => center(paint(text, COL.bannerRed));
+    const support = BANNER_LINES.at(-2).trim();
+    const discord = BANNER_LINES.at(-1).trim();
+    let banner = bannerBlock(fullWidth);
+    if (fullWidth < Math.max(...BANNER_LINES.map(line => line.length))) {
+        // Keep the support link and avoid cutting the red art off at 80 columns.
+        const art = BANNER_LINES.slice(0, -2);
+        const indent = Math.min(...art.map(line => line.search(/\S/)));
+        const artWidth = Math.max(...art.map(line => line.length)) - indent;
+        const left = ' '.repeat(Math.max(0, Math.floor((fullWidth - artWidth) / 2)));
+        banner = artWidth <= fullWidth ? art.map(line => left + paint(line.slice(indent), COL.bannerRed)) : [red('TONKA')];
+        const words = support.split(' ');
+        const wrapAt = support.length > fullWidth ? Math.min(fullWidth, Math.ceil(support.length / 2) + 4) : fullWidth;
+        let line = '';
+        for (const word of words) {
+            if (line && line.length + word.length + 1 > wrapAt) {
+                banner.push(red(line));
+                line = '';
+            }
+            line += (line ? ' ' : '') + word;
+        }
+        banner.push(red(line), red(discord));
+    }
+    if (height < banner.length + 10) banner = [red('TONKA'), red(discord)];
+    const counting = Boolean(setup.channel);
+    const options = setup.options;
+    const badge = channel => {
+        // The regular TUI redraw picks up the photo without holding up typing.
+        if (setup.portraits.enabled) void setup.portraits.load(channel);
+        return setup.portraits.badge(channel);
+    };
+    const cursor = setup.busy ? '' : paint('█', COL.cyan);
+    const label = counting ? 'Number of sessions' : 'Streamer name';
+    const value = setup.selected >= 0 ? String(options[setup.selected]) : setup.value;
+    const room = Math.max(2, w - label.length - 5);
+    const input = value.length > room ? '…' + value.slice(1 - room) : value || (counting ? dim(String(setup.suggestedCount)) : '');
+    const lines = [
+        bold(paint(counting ? 'Set up sessions' : 'Choose a streamer', COL.white)),
+        counting ? `${badge(setup.channel)} twitch.tv/${setup.channel}` : dim('Use a Twitch username or link.'),
+        '',
+        `${label}  ${paint('›', COL.cyan)} ${input}${cursor}`,
+    ];
+    if (options.length) {
+        lines.push('');
+        const size = Math.max(1, Math.min(5, height - banner.length - 9));
+        const start = Math.max(0, Math.min(setup.selected - size + 1, options.length - size));
+        const range = options.length > size ? `  ${start + 1}–${start + size} of ${options.length}` : '';
+        lines.push(dim((counting ? 'Recent counts' : 'Recent streamers') + range));
+        for (let i = start; i < Math.min(options.length, start + size); i++) {
+            const selected = setup.selected === i;
+            const prefix = `${selected ? '›' : ' '} #${i + 1} `;
+            let text = String(options[i]);
+            if (!counting) {
+                const { channel, count } = setup.streamers[i];
+                const total = `${count} ${count === 1 ? 'session' : 'sessions'}`;
+                text = fit(`${badge(channel)} ${channel}`, Math.max(6, w - prefix.length - total.length - 1)) + ' ' + total;
+            }
+            const row = fit(prefix + text, w);
+            lines.push(selected ? C.bg(COL.selectedBg) + paint(row, COL.white) + C.bgOff : paint(row, COL.slate));
+        }
+    }
+    const nav = options.length ? '↑↓ select   ' : '';
+    const hint = counting ? 'Enter confirm   Esc change streamer' : 'Enter continue';
+    lines.push('', setup.error ? paint(setup.error, COL.red) : dim(setup.busy ? 'Saving…' : nav + hint));
+    const rows = [...banner, '', ...lines.map(line => pad + fit(line, w))];
+    const top = Math.max(0, Math.floor((height - rows.length) / 2));
+    return [...Array(top).fill(''), ...rows].slice(-height);
 }
 
 function renderFooter(state, width) {
@@ -455,6 +530,14 @@ class Tui {
         if (this.closed) return;
         const width = process.stdout.columns || 110;
         const height = process.stdout.rows || 34;
+        if (this.state.modal?.type === 'setup') {
+            const lines = renderSetup(this.state.modal.setup, width, height);
+            while (lines.length < height) lines.push('');
+            const frame = '\x1b[H' + lines.map(line => fit(line, width)).join('\r\n') + C.reset;
+            if (frame !== this.lastSetupFrame) process.stdout.write(frame);
+            this.lastSetupFrame = frame;
+            return;
+        }
         const snapshot = this.manager.getSnapshot();
         if (this.state.selected >= snapshot.sessions.length) {
             this.state.selected = Math.max(0, snapshot.sessions.length - 1);
@@ -544,6 +627,46 @@ class Tui {
         this.scheduleRender();
     }
 
+    async openSetup({ onSubmit, ...options }) {
+        const setup = await TerminalSetup.open(options);
+        if (this.closed) return;
+        this.dismissSplash();
+        this.splash = true;
+        this.state.modal = { type: 'setup', setup, onSubmit };
+        this.render();
+    }
+
+    async handleSetupInput(text) {
+        const { setup, onSubmit } = this.state.modal;
+        if (setup.busy) return;
+        text = text.replace(/^\x1b\[200~/, '').replace(/\x1b\[201~$/, '');
+        if (text === '\x1b[A' || text === '\x1b[Z') setup.move(-1);
+        else if (text === '\x1b[B' || text === '\t') setup.move(1);
+        else if (text === '\x1b') setup.channel ? setup.back() : setup.edit('');
+        else if (text === '\r' || text === '\n' || text === '\r\n') {
+            const choice = setup.submit();
+            if (choice) {
+                setup.busy = true;
+                this.scheduleRender();
+                const saved = await setup.remember(choice);
+                if (this.closed) return;
+                this.state.modal = null;
+                this.lastSetupFrame = null;
+                this.dismissSplash();
+                onSubmit(choice);
+                if (!saved) this.setMessage('Could not save recent choices.', 'error');
+            }
+        } else if (/^[\x7f\b]+$/.test(text)) {
+            setup.edit(setup.value.slice(0, -text.length));
+        } else if (text === '\x15') {
+            setup.edit('');
+        } else if (!text.startsWith('\x1b')) {
+            const printable = text.replace(/[\x00-\x1f\x7f-\x9f]/g, '');
+            if (printable) setup.edit((setup.value + printable).slice(0, 512));
+        }
+        this.scheduleRender();
+    }
+
     openConfirm(modal) {
         this.state.modal = { type: 'confirm', ...modal };
         this.scheduleRender();
@@ -555,6 +678,10 @@ class Tui {
         if (text.includes('\x03')) {
             this.stop();
             this.onQuit();
+            return;
+        }
+        if (this.state.modal?.type === 'setup') {
+            this.handleSetupInput(text);
             return;
         }
         if (this.splash && !this.state.modal) this.dismissSplash();
@@ -810,6 +937,7 @@ module.exports = {
     renderHelp,
     renderModal,
     renderBanner,
+    renderSetup,
     formatMB,
     formatDuration,
     statusBadge,

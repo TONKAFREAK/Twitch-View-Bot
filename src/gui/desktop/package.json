@@ -1,0 +1,10 @@
+{
+  "name": "tonka-viewbot-desktop",
+  "productName": "Tonka ViewBot",
+  "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "main": "main.cjs",
+  "dependencies": {
+    "electron": "45.8.2"
+  }
+}

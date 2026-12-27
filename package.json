@@ -7,7 +7,7 @@
     "test": "node --test test/playback.test.js test/sessions.test.js test/streamBridge.test.js test/config.test.js test/sessionControl.test.js test/sessionManager.test.js test/statusServer.test.js test/tui.test.js test/guiServer.test.js test/twitchAuth.test.js test/webProxyCatalog.test.js"
   },
   "author": "TONKA",
-  "license": "ISC",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "description": "Twitch View Bot",
   "devDependencies": {
     "@types/node": "^22.5.1",

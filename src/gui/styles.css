@@ -13,7 +13,9 @@ body {
 
 html {
     --bar-height: 48px;
+    --footer-height: calc(40px + env(safe-area-inset-bottom, 0px));
     scroll-padding-top: calc(var(--bar-height) + 4px);
+    scroll-padding-bottom: calc(var(--footer-height) + 8px);
 }
 
 body {
@@ -157,6 +159,88 @@ svg {
     border-bottom: 1px solid var(--line);
 }
 
+/* Only the desktop preload enables these controls. */
+.window-controls {
+    display: none;
+}
+
+html[data-window-controls] .topbar {
+    padding-right: 0;
+    gap: 8px;
+    justify-content: flex-end;
+    -webkit-app-region: drag;
+    app-region: drag;
+    user-select: none;
+}
+
+html[data-window-controls] .brand {
+    margin-right: auto;
+}
+
+html[data-window-controls] :is(.tabs, .window-controls) {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+}
+
+html[data-window-controls] body:is(.starting, .onboarding-mode) .topbar {
+    display: flex;
+    border-bottom-color: transparent;
+}
+
+body:is(.starting, .onboarding-mode) .topbar :is(.brand, .tabs) {
+    display: none;
+}
+
+html[data-window-controls] .window-controls {
+    display: flex;
+    align-self: stretch;
+}
+
+.window-controls button {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+    transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.window-controls button:focus-visible {
+    border-image: var(--ring-6) 7 / 7px / 0;
+    outline-offset: -2px;
+}
+
+.window-controls button:hover {
+    background-color: var(--hover);
+}
+
+.window-controls button:active {
+    background-color: var(--press);
+}
+
+.window-controls [data-window-action="close"]:is(:hover, :focus-visible) {
+    background-color: var(--loss-wash);
+    color: var(--loss);
+}
+
+.window-controls [data-window-action="close"]:active {
+    background-color: var(--loss-bar);
+}
+
+.window-controls svg {
+    pointer-events: none;
+    fill: none;
+    stroke: currentColor;
+}
+
+.window-controls [data-maximized] rect,
+.window-controls [data-window-action="maximize"]:not([data-maximized]) path {
+    display: none;
+}
+
 .brand {
     display: flex;
     align-items: center;
@@ -182,12 +266,81 @@ svg {
     white-space: nowrap;
 }
 
+/* Footer */
+.app-footer {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: var(--footer-height);
+    padding: 0 12px env(safe-area-inset-bottom, 0px) 6px;
+    background: var(--page);
+    border-top: 1px solid var(--line);
+}
+
+.project-links,
+.project-link {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.project-link {
+    justify-content: center;
+    height: 28px;
+    padding: 0 8px;
+    border: none;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--ink-2);
+    text-decoration: none;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.project-link:hover,
+.project-link:focus-visible {
+    background: var(--hover);
+    color: var(--ink);
+}
+
+#star-link {
+    margin-left: 2px;
+    padding-inline: 10px;
+    background: var(--track);
+    color: var(--ink);
+}
+
+#star-link:is(:hover, :focus-visible) {
+    background: var(--press);
+}
+
+#star-count {
+    color: var(--ink-2);
+}
+
+#check-updates {
+    padding: 0 6px;
+}
+
+#check-updates[aria-busy='true'] {
+    cursor: progress;
+    color: var(--ink);
+}
+
+#check-updates[aria-busy='true'] svg {
+    animation: spin 800ms linear infinite;
+}
+
 .resource-summary {
     display: inline-flex;
     align-items: center;
     gap: 9px;
-    height: 32px;
-    margin-left: auto;
+    height: 28px;
     padding: 0 8px;
     border: 0;
     border-radius: var(--radius-md);
@@ -342,11 +495,20 @@ svg {
 /* Main layout */
 
 main {
-    padding: 16px 14px 40px;
+    padding: 16px 14px calc(var(--footer-height) + 24px);
 }
 
 main:focus {
     outline: none;
+}
+
+/* Keep the scrollbar below the caption so Close stays at the window edge. */
+html[data-window-controls] body main {
+    max-height: calc(100dvh - var(--bar-height));
+    overflow-y: auto;
+    scroll-padding-block: 4px calc(var(--footer-height) + 8px);
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
 }
 
 /* On wide screens the dashboard fills the window like a trading desk:
@@ -354,7 +516,7 @@ main:focus {
 @media (min-width: 920px) {
     body[data-view='sessions'] main {
         height: calc(max(500px, 100dvh) - var(--bar-height));
-        padding: 10px 12px 12px;
+        padding: 10px 12px calc(12px + var(--footer-height));
         overflow: hidden;
         display: flex;
         flex-direction: column;
@@ -446,6 +608,26 @@ main:focus {
 .viewer-line {
     font-size: 12px;
     color: var(--ink-3);
+}
+
+.viewer-refresh {
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-md);
+    background: transparent;
+    cursor: pointer;
+    text-underline-offset: 3px;
+    transition: color 150ms var(--ease-out);
+}
+
+.viewer-refresh:is(:hover, :focus-visible) {
+    color: var(--ink);
+    text-decoration: underline;
+}
+
+.viewer-refresh[aria-busy="true"] {
+    color: var(--ink-2);
+    cursor: progress;
 }
 
 .viewer-number {
@@ -1288,6 +1470,7 @@ button.session-cell:active::before {
 }
 
 /* Setup uses the quiet, single-column layout of the Gryphold sign-in page. */
+body.starting .app-footer,
 body:is(.starting, .onboarding-mode) .topbar,
 body:not(.starting) .startup {
     display: none;
@@ -1312,6 +1495,7 @@ body:is(.starting, .onboarding-mode) main {
 }
 
 .onboarding {
+    padding-bottom: var(--footer-height);
     grid-template-rows: 2fr auto 3fr;
     grid-template-columns: minmax(0, 1fr);
     padding-inline: 24px;
@@ -1319,9 +1503,19 @@ body:is(.starting, .onboarding-mode) main {
 
 .onboarding-content {
     grid-row: 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     width: min(368px, 100%);
     padding-block: 48px 96px;
     text-align: center;
+}
+
+html[data-window-controls] :is(.startup, .onboarding) {
+    min-height: calc(100svh - var(--bar-height));
+}
+
+html[data-window-controls] .onboarding-content {
+    padding-top: 0;
 }
 
 .onboarding .drawn-mark {
@@ -1385,7 +1579,15 @@ body:is(.starting, .onboarding-mode) main {
 }
 
 .onboarding-form {
+    grid-area: 2 / 1;
+    align-self: start;
     position: relative;
+}
+
+/* Reserve the taller step so switching questions keeps the mark in place. */
+.onboarding-form[hidden] {
+    display: block !important;
+    visibility: hidden;
 }
 
 .onboarding-title {
@@ -1393,15 +1595,140 @@ body:is(.starting, .onboarding-mode) main {
 }
 
 .onboarding-lead {
+    min-height: 24px;
     margin: 12px auto 40px;
     color: var(--ink-2);
     text-wrap: pretty;
+}
+
+.chosen-streamer {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
 }
 
 #onboarding-step-text {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+}
+
+#onboarding-count {
+    appearance: textfield;
+    -moz-appearance: textfield;
+}
+
+#onboarding-count::-webkit-inner-spin-button,
+#onboarding-count::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.recent-choices {
+    margin-top: 24px;
+    text-align: left;
+}
+
+.recent-choices h2 {
+    margin-bottom: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-2);
+}
+
+.recent-streamer-list,
+.recent-count-list {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-color: var(--thumb) transparent;
+    scrollbar-width: thin;
+}
+
+.recent-streamer-list {
+    max-height: 144px;
+}
+
+.recent-choices button {
+    display: flex;
+    align-items: center;
+    border: 0;
+    border-radius: var(--radius-md);
+    font-size: 14px;
+    background: transparent;
+    cursor: pointer;
+    transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.recent-choices button:focus-visible {
+    border-image: var(--ring-6) 7 / 7px / 0;
+    outline-offset: -2px;
+}
+
+.recent-streamer {
+    width: 100%;
+    height: 48px;
+    gap: 10px;
+    padding: 0 8px;
+    font-weight: 500;
+}
+
+.recent-streamer:hover {
+    background: var(--hover);
+}
+
+.recent-streamer .channel-avatar {
+    width: 30px;
+    height: 30px;
+}
+
+.recent-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.recent-total,
+.recent-streamer svg {
+    color: var(--ink-3);
+}
+
+.recent-total {
+    margin-left: auto;
+    font-size: 12px;
+    font-weight: 400;
+    white-space: nowrap;
+}
+
+#recent-counts {
+    margin-top: 14px;
+}
+
+.recent-count-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 78px;
+}
+
+.recent-count-list button {
+    justify-content: center;
+    min-width: 44px;
+    height: 36px;
+    padding: 0 12px;
+    background: var(--track);
+    color: var(--ink-2);
+}
+
+.recent-count-list button:hover {
+    background: var(--press);
+    color: var(--ink);
+}
+
+.recent-count-list button[aria-pressed="true"] {
+    background: var(--thumb);
+    color: var(--ink);
+    font-weight: 500;
 }
 
 .onboarding-form .field-label {
@@ -1439,7 +1766,29 @@ body:is(.starting, .onboarding-mode) main {
     text-decoration-color: currentColor;
 }
 
-@media (max-height: 480px) {
+@media (max-height: 730px) {
+    .recent-streamer-list {
+        max-height: 96px;
+    }
+
+    .onboarding-content {
+        padding-bottom: 64px;
+    }
+}
+
+@media (max-height: 650px) {
+    .recent-streamer-list {
+        max-height: 48px;
+    }
+
+    .recent-choices {
+        margin-top: 14px;
+    }
+
+    .recent-count-list {
+        max-height: 36px;
+    }
+
     .onboarding-content {
         padding-block: 16px 60px;
     }
@@ -1466,6 +1815,46 @@ body:is(.starting, .onboarding-mode) main {
     }
 }
 
+/* Keep the complete form above the footer in short desktop windows. */
+@media (min-width: 416px) and (max-height: 540px) {
+    .onboarding-content {
+        padding-block: 8px;
+    }
+
+    .onboarding .drawn-mark {
+        grid-area: 2 / 1;
+        justify-self: start;
+        margin: 6px 0 0;
+    }
+
+    .onboarding-title,
+    .onboarding-lead {
+        margin-left: 64px;
+        text-align: left;
+        justify-content: flex-start;
+    }
+
+    .onboarding-lead {
+        margin-bottom: 12px;
+    }
+
+    .onboarding-actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+    }
+
+    .onboarding-form .btn,
+    .onboarding-back {
+        margin-top: 12px;
+    }
+
+    .onboarding-back {
+        position: static;
+        flex: none;
+    }
+}
+
 /* Settings */
 
 .settings-layout {
@@ -1481,6 +1870,10 @@ body:is(.starting, .onboarding-mode) main {
     gap: 2px;
     position: sticky;
     top: calc(var(--bar-height) + 16px);
+}
+
+html[data-window-controls] .settings-topics {
+    top: 16px;
 }
 
 .topic-btn {
@@ -1637,6 +2030,267 @@ body:is(.starting, .onboarding-mode) main {
     align-items: start;
 }
 
+.site-list-trigger,
+.provider-recommendations,
+.provider-links {
+    display: flex;
+    align-items: center;
+}
+
+.site-list-trigger,
+.provider-recommendations {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    margin-top: 8px;
+    color: var(--ink-2);
+    font-size: 13px;
+}
+
+.provider-links {
+    gap: 4px;
+}
+
+.site-list-trigger .icon-btn,
+.provider-links a {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    background: var(--track);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+    transition: background-color 150ms var(--ease-out), transform 150ms var(--ease-out);
+}
+
+.site-list-trigger .icon-btn:is(:hover, :focus-visible),
+.provider-links a:is(:hover, :focus-visible) {
+    background-color: var(--press);
+}
+
+.provider-links a:active {
+    transform: scale(0.92);
+}
+
+.provider-links img {
+    border-radius: 4px;
+    pointer-events: none;
+}
+
+@media (pointer: coarse) {
+    .site-list-trigger .icon-btn,
+    .provider-links a {
+        width: 44px;
+        height: 44px;
+    }
+}
+
+/* Web proxy site picker */
+
+body:has(.site-picker[open]) {
+    overflow: hidden;
+}
+
+.site-picker {
+    --enter: scale(.94);
+    --leave: scale(.97);
+    --enter-time: 220ms;
+    --leave-time: 140ms;
+    width: min(420px, calc(100vw - 32px));
+    max-width: none;
+    max-height: none;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    color: var(--ink);
+    background: transparent;
+    opacity: 0;
+    transform: var(--leave);
+    transition: opacity var(--leave-time), transform var(--leave-time) var(--ease-out),
+        display var(--leave-time) allow-discrete, overlay var(--leave-time) allow-discrete;
+}
+
+.site-picker[open] {
+    opacity: 1;
+    transform: none;
+    transition-duration: var(--enter-time);
+}
+
+.site-picker::backdrop {
+    background: var(--overlay);
+    opacity: 0;
+    transition: opacity 140ms, display 140ms allow-discrete, overlay 140ms allow-discrete;
+}
+
+.site-picker[open]::backdrop {
+    opacity: 1;
+}
+
+@starting-style {
+    .site-picker[open] {
+        opacity: 0;
+        transform: var(--enter);
+    }
+
+    .site-picker[open]::backdrop {
+        opacity: 0;
+    }
+}
+
+.site-picker-panel {
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    gap: 12px;
+    height: min(640px, calc(100dvh - 64px));
+    padding: 18px 20px 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-2xl);
+    background: var(--raise);
+    box-shadow: var(--shadow-float);
+}
+
+.site-picker-head,
+.site-result {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.site-picker-head h2 {
+    font-size: 26px;
+}
+
+.site-picker-head .icon-btn {
+    width: 30px;
+    height: 30px;
+}
+
+.site-search {
+    position: relative;
+}
+
+.site-search svg {
+    position: absolute;
+    inset: 0 auto 0 11px;
+    margin-block: auto;
+    color: var(--ink-3);
+    pointer-events: none;
+}
+
+.site-search .field {
+    height: 38px;
+    padding-left: 34px;
+}
+
+.site-results,
+.site-list-message {
+    grid-area: 3 / 1;
+    min-width: 0;
+}
+
+.site-results {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    margin-right: -12px;
+    padding-right: 8px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--thumb) transparent;
+}
+
+.site-results:focus-visible {
+    border-image: var(--ring-6) 7 / 7px / 3px;
+}
+
+.site-result {
+    padding-block: 10px;
+    border-bottom: 1px solid var(--line-strong);
+}
+
+.site-result:last-child {
+    border-bottom: 0;
+}
+
+.site-result div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.site-result strong {
+    display: block;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.site-result span {
+    display: block;
+    font-size: 12px;
+    color: var(--ink-2);
+}
+
+.site-result .btn {
+    min-width: 72px;
+    height: 32px;
+}
+
+.site-result .btn:disabled {
+    cursor: default;
+    transform: none;
+    color: var(--ink-2);
+    background: transparent;
+}
+
+.site-result .btn.added {
+    padding: 0;
+    gap: 6px;
+    color: var(--gain);
+}
+
+.site-result .added::before {
+    content: '';
+    width: 11px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 0 0 1.5px 1.5px;
+    transform: translateY(-1px) rotate(-45deg);
+}
+
+.site-list-message {
+    place-self: center;
+    font-size: 14px;
+    color: var(--ink-2);
+    text-align: center;
+}
+
+@media (max-width: 700px) {
+    .site-picker .toast-region:has(.toast.saved:only-child) {
+        inset: 6px 0 auto;
+        width: auto;
+        align-items: center;
+    }
+}
+
+@media (max-width: 640px) {
+    .site-picker {
+        --enter: translateY(100%);
+        --leave: translateY(100%);
+        --enter-time: 300ms;
+        --leave-time: 200ms;
+        width: 100%;
+        margin-bottom: 0;
+    }
+
+    .site-picker-panel {
+        height: min(720px, 88dvh);
+        padding: 14px 16px calc(8px + env(safe-area-inset-bottom, 0px));
+        border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+    }
+
+    .site-result .btn,
+    .site-search .field {
+        height: 44px;
+    }
+}
+
 .settings-footnote {
     font-size: 13px;
     color: var(--ink-3);
@@ -1649,7 +2303,7 @@ body:is(.starting, .onboarding-mode) main {
 .toast-region {
     position: fixed;
     right: 16px;
-    bottom: 16px;
+    bottom: calc(var(--footer-height) + 10px);
     z-index: 90;
     display: flex;
     flex-direction: column;
@@ -1762,7 +2416,9 @@ body:is(.starting, .onboarding-mode) main {
 .tooltip {
     position: fixed;
     z-index: 120;
-    max-width: 260px;
+    /* Measure independently of the previous target's left offset. */
+    width: max-content;
+    max-width: min(260px, calc(100vw - 16px));
     overflow-wrap: anywhere;
     padding: 6px 8px;
     border-radius: var(--radius-md);
@@ -1884,6 +2540,13 @@ body:is(.starting, .onboarding-mode) main {
 @media (max-width: 640px), (pointer: coarse) {
     html {
         --bar-height: 52px;
+        --footer-height: calc(52px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .project-link,
+    .resource-summary {
+        height: 44px;
+        min-width: 44px;
     }
 
     .tabs {
@@ -1927,7 +2590,7 @@ body:is(.starting, .onboarding-mode) main {
         font-size: 32px;
     }
 
-    .channel-avatar {
+    .page-head .channel-avatar {
         width: 32px;
         height: 32px;
     }
@@ -1953,7 +2616,7 @@ body:is(.starting, .onboarding-mode) main {
     }
 
     main {
-        padding: 16px 12px 40px;
+        padding: 16px 12px calc(var(--footer-height) + 24px);
     }
 
     .setting-row {
@@ -1982,10 +2645,21 @@ body:is(.starting, .onboarding-mode) main {
 }
 
 @media (max-width: 640px) {
+    .app-footer {
+        padding-inline: 8px;
+    }
+
+    .project-links {
+        gap: 0;
+    }
+
+    .project-links > a:not(#star-link) span {
+        display: none;
+    }
+
     .resource-summary {
         padding-inline: 4px;
         gap: 6px;
-        height: 44px;
     }
 
     .memory-label {
@@ -2007,7 +2681,7 @@ body:is(.starting, .onboarding-mode) main {
 
 @media (max-width: 490px) {
     .brand-name {
-        display: none;
+        font-size: 14px;
     }
 
     .settings-pane {
@@ -2037,6 +2711,20 @@ body:is(.starting, .onboarding-mode) main {
     }
 }
 
+@media (max-width: 380px) {
+    #star-label {
+        display: none;
+    }
+
+    #star-link {
+        padding-inline: 6px;
+    }
+
+    .brand-name {
+        font-size: 13px;
+    }
+}
+
 @media (max-width: 360px) {
     .topbar {
         padding: 0 8px;
@@ -2058,7 +2746,7 @@ body:is(.starting, .onboarding-mode) main {
     *::after {
         animation-duration: 0.001ms !important;
         animation-iteration-count: 1 !important;
-        transition-duration: 0.001ms !important;
+        transition-duration: 0s !important;
         scroll-behavior: auto !important;
     }
 }

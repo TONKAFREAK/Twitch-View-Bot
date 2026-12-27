@@ -45,10 +45,30 @@ function findBrowserExecutable() {
     return null;
 }
 
-// Opens the local GUI in a Chrome/Edge app window when available, otherwise in
-// the default browser. The app window uses its own temporary profile so it
-// behaves like a standalone desktop window and does not touch the viewer Chrome.
+// The optional desktop package owns the native caption buttons. Keep its
+// lifetime tied to this launch and preserve the browser launcher's contract.
+function launchDesktopWindow(url) {
+    if (!['win32', 'linux'].includes(process.platform)) return null;
+    const desktop = path.join(__dirname, 'gui', 'desktop');
+    const runtime = path.join(desktop, 'node_modules', 'electron');
+    if (!fs.existsSync(runtime)) return null;
+    try {
+        const browser = require(runtime);
+        if (!fs.existsSync(browser)) return null;
+        const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tonka-desktop-'));
+        const child = spawn(browser, [desktop, `--tonka-url=${url}`, `--user-data-dir=${profileDir}`], {
+            stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        });
+        return { mode: 'app', browser, child, profileDir };
+    } catch {
+        return null;
+    }
+}
+
 function launchGuiWindow(url) {
+    const desktop = launchDesktopWindow(url);
+    if (desktop) return desktop;
+
     const browser = findBrowserExecutable();
     if (browser) {
         let profileDir;

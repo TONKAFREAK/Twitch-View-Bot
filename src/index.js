@@ -261,47 +261,23 @@ async function main(argv = process.argv.slice(2)) {
         });
         tui.start();
         await syncStatusServer();
-        if (manager.config.channel) {
-            await syncViewerMonitor();
-            const initial = args.sessions !== null ? Math.max(0, Math.floor(args.sessions)) : manager.config.sessions;
-            if (initial > 0) {
-                manager.addSessions(initial).then((res) => {
-                    if (res.errors.length) tui.setMessage(res.errors[0], 'error', 7000);
-                }).catch((err) => tui.setMessage(`Add failed: ${err.message}`, 'error', 7000));
-            }
-        } else {
-            tui.openPrompt({
-                title: 'WELCOME',
-                label: 'Enter the Twitch channel name to watch:',
-                value: '',
-                hint: 'You can change this later in Settings [s].',
-                validate: (value) => (String(value || '').trim() ? null : 'Channel name is required'),
-                onSubmit: (value) => {
-                    manager.setChannel(value);
-                    try { saveConfig(manager.config, configPath); } catch {}
-                    syncViewerMonitor().catch(() => {});
-                    tui.openPrompt({
-                        title: 'START SESSIONS',
-                        label: 'How many sessions should start?',
-                        value: String(manager.config.sessions || 1),
-                        hint: 'Respects your configured memory and session limits.',
-                        validate: (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? null : 'Enter a number'),
-                        onSubmit: (countValue) => {
-                            const count = Math.max(0, Math.floor(Number(countValue)));
-                            manager.updateConfig({ sessions: count });
-                            try { saveConfig(manager.config, configPath); } catch {}
-                            if (count > 0) {
-                                tui.setMessage(`Opening ${count} session(s)...`, 'info', 4000);
-                                manager.addSessions(count).then((res) => {
-                                    if (res.errors.length) tui.setMessage(res.errors[0], 'error', 7000);
-                                    else tui.setMessage(`Added ${res.added.length} session(s)`, 'info', 4000);
-                                }).catch((err) => tui.setMessage(`Add failed: ${err.message}`, 'error', 7000));
-                            }
-                        },
-                    });
-                },
-            });
-        }
+        await tui.openSetup({
+            channel: manager.config.channel,
+            sessions: manager.config.sessions,
+            onSubmit: ({ channel, count }) => {
+                manager.setChannel(channel);
+                syncViewerMonitor().catch(() => {});
+                manager.updateConfig({ sessions: count });
+                try { saveConfig(manager.config, configPath); } catch {}
+                if (count > 0) {
+                    tui.setMessage(`Opening ${count} session(s)...`, 'info', 4000);
+                    manager.addSessions(count).then((res) => {
+                        if (res.errors.length) tui.setMessage(res.errors[0], 'error', 7000);
+                        else tui.setMessage(`Added ${res.added.length} session(s)`, 'info', 4000);
+                    }).catch((err) => tui.setMessage(`Add failed: ${err.message}`, 'error', 7000));
+                }
+            },
+        });
         manager.startMonitoring();
         process.once('SIGINT', () => { tui.stop(); shutdown().then(() => process.exit(0)); });
         process.once('SIGTERM', () => { tui.stop(); shutdown().then(() => process.exit(0)); });
@@ -310,16 +286,17 @@ async function main(argv = process.argv.slice(2)) {
 
     // Plain mode (non-TTY, --no-tui, or scripts).
     printBanner();
-    let initialCount = args.sessions !== null ? Math.max(0, Math.floor(args.sessions)) : manager.config.sessions;
-    if (!manager.config.channel) {
-        const data = await promptQuestion();
-        manager.updateConfig({ channel: data.streamer, sessions: data.viewers, useGPU: data.useGPU });
-        initialCount = data.viewers;
-    } else if (!args.channel && args.sessions === null && !loaded.existed) {
-        const data = await promptQuestion();
-        manager.updateConfig({ channel: data.streamer, sessions: data.viewers, useGPU: data.useGPU });
-        initialCount = data.viewers;
+    const selection = await promptQuestion({
+        channel: manager.config.channel,
+        sessions: manager.config.sessions,
+        useGPU: manager.config.useGPU,
+    });
+    if (!selection) {
+        await shutdown();
+        return;
     }
+    manager.updateConfig({ channel: selection.streamer, sessions: selection.viewers, useGPU: selection.useGPU });
+    const initialCount = selection.viewers;
     await syncStatusServer();
     await syncViewerMonitor();
     manager.on('session:update', (session) => {

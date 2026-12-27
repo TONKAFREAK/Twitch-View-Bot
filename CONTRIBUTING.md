@@ -1,5 +1,5 @@
 # Contributing to Twitch-View-Bot
-Thank you for considering contributing to Twitch-View-Bot! We appreciate your interest in helping improve this project. Everyone is welcome to contribute, whether you're new to open source or a seasoned developer.
+Thank you for contributing to Tonka ViewBot. This project uses the [PolyForm Noncommercial License 1.0.0](LICENSE). Please submit only work you have permission to share under those terms and preserve any third-party notices.
 
 ## How to Contribute
 ### 1. Fork the Repository

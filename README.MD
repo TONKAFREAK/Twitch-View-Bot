@@ -1,375 +1,203 @@
-## ⭐ No Proxy Needed! Please consider giving this project a star if you find it helpful. It's free and open source, and you can leave a star by clicking on the top right corner. ⭐
----
-* This software uses Selenium to submit a Twitch channel URL through proxy websites and keep Twitch live playback running in each browser session. Live testing against Twitch's own PubSub viewer count confirmed that playing sessions raise the reported count; paused or uninitialized tabs do not count.
+# Tonka ViewBot
 
-* Each session streams live status updates to the modern terminal UI (TUI), a local JSON/SSE status server, and the plain console. Every session can be added, removed, reloaded, re-proxied, muted, set to audio-only, or quality-controlled mid-run.
+A local dashboard for monitoring Twitch playback sessions. Select a square in the heatmap to see what its browser tab is doing, when it was last checked, and how much video it has decoded.
 
-> ***⚠️ Important: Many browser tabs can use substantial RAM and CPU. Use the TUI settings / `config.json` to cap app RAM (e.g. 8192 MB), sessions, and per-renderer heap, and enable built-in resource trimming.***
+[Quick start](#quick-start) · [Desktop controls](#desktop-controls) · [Terminal shortcuts](#terminal-shortcuts) · [Troubleshooting](#troubleshooting) · [Discord](https://discord.gg/HVpmQWMs8F)
 
-## 📥 USAGE
----
-* Node.js must be installed.
+![Tonka ViewBot showing 56 sessions in a color-coded heatmap, recent activity, playback details for the selected session, and memory usage](docs/dashboard.png)
 
+*Dashboard preview with sample data.*
 
-**WINDOWS**
-```cmd
-git clone https://github.com/TONKAFREAK/Twitch-View-Bot tonkaviewbot
+> [!IMPORTANT]
+> Twitch [prohibits fake engagement](https://help.twitch.tv/s/article/how-to-handle-view-follow-bots?language=en_US), including artificially inflating viewer counts. Use the app only for authorized testing. A **Playing** square means the browser observed video playback. Twitch reports one aggregate viewer count for the channel.
 
-cd tonkaviewbot
+## Quick start
 
-run.bat
-```
-**LINUX**
-```cmd
-git clone https://github.com/TONKAFREAK/Twitch-View-Bot tonkaviewbot
+Install [Node.js](https://nodejs.org/) 22.12 or later with npm and [Git](https://git-scm.com/). Run these commands in a terminal on Windows or Linux.
 
-cd tonkaviewbot
-
-npm i
-
-node src/index.js
-```
-The first interactive launch opens the TUI and asks for the channel name and
-starting session count, then saves them to `config.json`. Use `--no-tui` for the
-classic plain prompts, or pass `--channel <name> --sessions <n>` directly.
-Launch with `-gui` (or `--gui`) to open the desktop GUI instead of the terminal UI:
-
-```cmd
+```sh
+git clone https://github.com/TONKAFREAK/Twitch-View-Bot.git
+cd Twitch-View-Bot
+npm install
+npm ci --prefix src/gui/desktop
 node src/index.js -gui
-node src/index.js -gui --channel aib_poker_models --sessions 3
 ```
-### How viewer playback works now
 
-Twitch changed live playback and request integrity during 2025–2026:
+1. Enter a Twitch username or channel URL.
+2. Choose **0** sessions to explore the dashboard without starting playback.
+3. Select **Memory** in the footer to review the estimated usage and set a limit.
 
-* Playback moved to Amazon IVS-style endpoints:
-  `usher.ttvnw.net/api/v2/channel/hls/<channel>.m3u8` returns the master
-  playlist, `*.playlist.ttvnw.net/v1/playlist/<token>` returns media playlists,
-  and segments are served from `*.hls.live-video.net` or
-  `*.cloudfront.hls.ttvnw.net`. Player telemetry/configuration uses
-  `player.stats.live-video.net`, `global.poe.live-video.net`, and
-  `prod.ivs-device-config.live-video.net`.
-* GraphQL (`gql.twitch.tv/gql`) and the integrity endpoint require Twitch's
-  Kasada-backed `Client-Integrity` flow (`gql.twitch.tv/integrity` plus
-  `k.twitchcdn.net` scripts).
-* Free web-proxy sites rewrite Twitch requests to their own domain and add a
-  base64 `__cpo=<origin>` hint. They can serve the HTML page and basic GraphQL,
-  but they abort the new media-host playlist/segment requests, so the player
-  buffers a few seconds and stalls. A stalled player stops fetching segments, so
-  the session is not sustained like a real viewer.
+The desktop package uses Electron. On first launch it downloads the runtime if needed. Drag the top bar to move the window. Minimize, maximize, and close sit beside **Settings**. If you skip the desktop package, the launcher falls back to a browser with its own title bar.
 
-This script still opens a new tab per viewer, loads a rotating proxy site, and
-submits the Twitch channel URL through the proxy form. In live testing, free
-web proxies still aborted the new IVS media host requests (or stalled after a
-few seconds), which stops playback and therefore stops viewer counting. After
-the proxy submission succeeds, the tab opens the channel's real Twitch page
-directly so the playback token, IVS playlists/segments, integrity checks, and
-Spade telemetry all run on real Twitch endpoints, exactly like a viewer
-navigating to the channel. Set `PROXY_PLAYBACK=1` to keep playback inside the
-proxy page instead and rely only on the Chrome DevTools stream bridge
-(`src/streamBridge.js`), which restores proxied Twitch media/Kasada/static
-requests to their real origins.
+Close the desktop window or press **Ctrl+C** in the launching terminal to stop the app. If the dashboard opened in a regular browser tab, use **Ctrl+C**.
 
-Chrome is launched with autoplay enabled like a normal viewer, so sessions do
-not block media or require a manual click. Mature/content-classified channels
-can show a **Start Watching** gate or content notice; the script accepts these
-with a trusted WebDriver click. If Twitch's player is still paused, it falls
-back to clicking its visible **Play** control (or the video surface) with a
-trusted WebDriver click and re-checks playback. There is no direct `video.play()`
-fallback. A first-load stall is reloaded once while opening, and a session that
-stays stalled across two monitoring passes reloads its playback page to restart.
-
-**Auto-restore for failing sessions:** any session marked `failed` (closed or
-crashed tab, renderer timeout, failed initial open, dead web proxy site) is
-restored automatically on monitoring passes. It first reloads the existing tab
-on the playback URL and re-verifies; if the tab is gone or reloading fails, it
-closes the old tab and opens a fresh one, rotating to the next web proxy site
-while preserving the session ID, quality, mute, and audio-only settings. Failed
-restore attempts back off from 20s up to 5 minutes and reset to zero as soon as
-playback recovers; the TUI shows `◌ RESTORING` while an attempt is running.
-
-### Live viewer count verification
-
-While running, the program subscribes to Twitch's public PubSub topic
-`video-playback-by-id.<channel id>` and prints `Twitch viewer count: N` about
-every 30 seconds. This is the same active-viewer count Twitch reports for the
-channel. Live testing confirmed that three playing headless Selenium sessions
-moved Twitch's reported viewer count from 1 to 4, while a loaded tab whose
-player never started playback did not count. Twitch counted multiple playing
-tabs from the same machine/IP, so the reported count follows the number of
-sessions that are actually playing, not the number of proxy IPs.
-
-### Desktop GUI (`-gui`)
-
-`node src/index.js -gui` (also `--gui` or `-g`) starts the local control server
-and opens the app in a standalone Chrome/Edge app window using an isolated
-profile (falls back to the default browser if neither is installed). Closing
-that window stops the app and its viewer sessions; Ctrl+C in the terminal also
-stops it. The GUI follows the Gryphold design book from `D:\optoins\DESIGN.md`:
-
-* **Surfaces:** thin-lined panes touching in one frame (`rounded-lg`,
-  `--line` hairlines), 360 px side column, full-width dashboard that fills the
-  window on desktop.
-* **Tokens only:** light and dark themes are separate designs from
-  `src/gui/tokens.css`, with a light / dark / match-device switch applied before
-  the first paint. Components never hard-code hex colors.
-* **Type:** Newsreader serif for big headings and the viewer sum, Inter for text,
-  IBM Plex Mono with tabular figures for numbers.
-* **Calm color:** nearly everything is gray. Green means playing/on/saved, rose
-  means failed/remove, amber means unverified/blocked, and every state also has a
-  word (never color alone).
-* **One main thing:** the live Twitch viewer count and channel are first and
-  biggest; the sessions pane and selected-session controls follow.
-* **Motion:** 150 ms hover/press, 220 ms dialogs from 0.94, 280 ms toasts,
-  260 ms row highlight, 500 ms rolling viewer digits, leaves faster than it
-  arrives, and `prefers-reduced-motion` removes all motion.
-* **Feedback:** errors and validation are always toasts (bottom right, stacked,
-  persistent errors, repeat counters, pause on hover/focus); fields save on
-  Enter or blur and Escape reverts; Remove becomes an in-place Confirm remove
-  for 8 seconds; buttons show a spinner and a saved check; controls shake and
-  explain in a toast when a value is invalid.
-* **Tooltips:** one custom tooltip system for every icon through `data-tip`
-  after 300 ms, never `title` attributes; a focus ring in rose/sand/green appears
-  for keyboard focus; dialogs trap focus and close on Escape.
-
-The dashboard offers live viewer count and sessions, add sessions, an inline
-selected-session pane (quality pills, mute switch, audio-only switch, per-session
-proxy field that reopens the session on that proxy, reload, confirm remove, and
-facts), limits (memory slider, maximum sessions, live resource estimate), and
-recent activity. Settings has five topics: Playback, Limits, Proxies,
-Optimizations, and Status and checks. A first-run page asks for the channel and
-starting session count one question at a time.
-
-### Terminal UI (TUI)
-
-Running `node src/index.js` in an interactive terminal (or `run.bat`) opens a
-modern full-screen TUI. Non-interactive shells and scripts automatically fall
-back to plain output; use `--no-tui` to force plain mode.
-
-* **Header:** channel, live Twitch viewer count from PubSub, and the local
-  status-stream URL.
-* **Resources & Limits:** estimated app RAM against your configured limit,
-  session count vs max sessions, system free/total RAM, CPU usage, and Node RSS.
-* **Sessions table:** live status badge (`PLAYING`, `UNVERIFIED`, `BLOCKED`,
-  `FAILED`, `OPENING`), selected quality, audio state, uptime, video time /
-  resolution, decoded frame count, proxy / web-proxy site, and current state
-  reason.
-* **Activity panel:** recent status changes, warnings, viewer count updates, and
-  control actions.
-* **Settings screen:** edit every configuration option live and persist it to
-  `config.json`.
-
-Dashboard keys:
-
-| Key | Action |
+| Interface | Launch command |
 | --- | --- |
-| `↑` / `↓` (or `k` / `j`) | Select a session |
-| `a` | Add one or more sessions mid-run |
-| `d` | Remove the selected session (closes its tab) |
-| `r` | Reload the selected session and re-verify playback |
-| `q` | Change the selected session's quality (`auto`, `160p`, `360p`, `480p`, `720p`, `1080p`, `source`) |
-| `m` | Toggle muted state for the selected session |
-| `o` | Toggle audio-only mode for the selected session |
-| `p` | Move the selected session to a custom proxy or back to direct mid-run |
-| `s` | Open settings |
-| `x` | Remove all sessions |
-| `h` / `?` | Help |
-| `Q` / `Ctrl+C` | Quit and close all browsers |
+| Desktop | `node src/index.js -gui` |
+| Interactive terminal | `node src/index.js` or `run.bat` on Windows |
+| Plain console | `node src/index.js --no-tui` |
+| All command-line options | `node src/index.js --help` |
 
-Session qualities are selected through Twitch's real player menu and verified
-after switching. If a stream does not offer the requested quality, or playback
-stops advancing, the session automatically falls back to `Auto` so viewer
-counting is never interrupted. **Audio-only** is implemented as lowest available
-video quality (`160p`, falling back to Auto if unavailable) plus muted audio; the
-video element keeps decoding/advancing because Twitch only counts sessions with
-active playback. True no-video audio-only playback is intentionally not used
-because it would stop the session from counting.
+### Choose a streamer
 
-### Session status streaming
+Every launch asks for a streamer and then a session count. Enter a username or Twitch channel link, or select a recent streamer. The second step suggests that streamer's last count, including zero. You can choose another recent count or type a new one before confirming.
 
-Every session state change is emitted in real time to the TUI and to an optional
-local status server (enabled by default on an OS-assigned localhost port; shown
-in the TUI header or plain log as `Status stream: http://127.0.0.1:<port>/...`):
+| Interface | Select a recent choice | Change streamer |
+| --- | --- | --- |
+| Desktop | Click a streamer or count | Select **Change streamer** |
+| Interactive terminal | Use **↑** or **↓**, then **Enter** | Press **Esc** at the count prompt |
+| Plain console | Type a shortcut like `#1`, then press **Enter** | Type `back` at the count prompt |
 
-* `GET /status` — JSON snapshot of channel, viewer count, every session's
-  status/reason/quality/muted/audioOnly/proxy/video state/frame count, resource
-  usage, and recent logs.
-* `GET /events` — Server-Sent Events stream (`session:add`, `session:update`,
-  `session:remove`, `viewer:count`, `resources`, `summary`, `log`, `config`,
-  plus an initial `snapshot` event). A heartbeat is sent every 15 seconds.
+In either terminal, press **Enter** at the count prompt to accept the suggested count. A bare number like `6` means six sessions. A shortcut like `#6` selects the sixth entry.
 
-Configure via `statusServer.enabled` and `statusServer.port` (0 = automatic
-port) or in the TUI settings screen.
+The desktop and terminal interfaces share the last 24 distinct streamer and count pairs. To clear this history, close the app and remove `recent-streamers.json` from the `Tonka ViewBot` folder in your system's application data directory (`%APPDATA%` on Windows). The channel in your current configuration can still appear as a suggestion. Browser-only history is separate and depends on the browser profile and local address.
 
-### Custom proxies & proxy injection
+## Desktop controls
 
-Two proxy layers are configurable:
+Each heatmap square represents one session. Select a square or use the arrow keys to move between sessions. **Home** and **End** jump to the first and last sessions.
 
-* **Web proxy sites (`webProxySites`)**: the rotating sites used for the channel
-  URL submission step. Add/replace sites in config or TUI settings.
-* **Custom forward proxies (`proxies`)**: real HTTP/HTTPS/SOCKS4/SOCKS5 proxies
-  injected into Chrome with `--proxy-server` (plus `--proxy-bypass-list=<-loopback>`).
-  Example: `"proxies": ["http://203.0.113.10:8080", "socks5://203.0.113.11:1080"]`.
-  They can also be passed with repeatable `--proxy <url>` CLI flags.
+| Control | What it does |
+| --- | --- |
+| **+** at the end of the heatmap | Adds one session for the current channel. |
+| **Session details** | Shows playback time, last check, resolution, decoded frames, and connection details. |
+| **Reload** and **Remove** | Reloads the selected tab or asks you to confirm removal. |
+| **Activity** | Shows the latest events first, with separate time, status, and message columns. |
+| **Updated … ago** | Checks for a newer viewer count. The timestamp reflects the latest sample received by the app. |
+| **Memory** | Opens **Settings → Limits**. Hover or focus the meter for the browser count and available system memory. |
+| **Check for updates** | Select the refresh icon to the right of **Star** to compare the installed dashboard files with the latest published UI on GitHub. Local edits can also produce a difference. |
 
-Custom proxies are assigned round-robin to new sessions. Each distinct proxy
-gets its own Chrome instance/profile (RAM estimate includes one Chrome per
-proxy); sessions for the same proxy reuse its tabs. When the last session on a
-proxy is removed or moved away, that proxy's Chrome instance is closed to free
-memory. Moving a live session to another proxy reopens it in the matching
-browser. Chrome CLI cannot answer proxy authentication prompts, so proxies must
-be IP-whitelisted/unauthenticated; entries containing credentials are rejected
-with a clear message.
+The footer shows **estimated app memory / configured limit**. Actual memory use varies by browser and stream. Watch the estimate before opening more tabs.
 
-### Configuration, limits & RAM optimizations
+### Reading the heatmap
 
-Settings live in `config.json` in the working directory (created automatically;
-override with `--config <path>`), and all fields are editable in the TUI
-settings screen.
+| Status | Meaning |
+| --- | --- |
+| Playing | The video advanced between checks. |
+| Opening | The browser is loading the session. |
+| Unverified | The app could not confirm continuous playback. |
+| Blocked | The stream is offline, needs user interaction, or requires access. |
+| Failed | The tab or playback check encountered an error. The session pane shows the reason. |
 
-Key sections:
+### Settings
 
-* `channel`, `sessions` — channel and startup session count.
-* `quality`, `muted`, `audioOnly` — defaults applied to new sessions.
-* `proxies`, `webProxySites` — custom forward proxies and web proxy sites.
-* `limits`:
-  * `memoryLimitMB` — application RAM cap, e.g. set `8192` for 8 GB. New
-    sessions are blocked when `estimatedAppMB` (Node RSS + configured Chrome
-    estimate + per-session estimate) would exceed this cap.
-  * `maxSessions` — hard session count cap (0 = unlimited).
-  * `sessionMemoryMB`, `browserMemoryMB` — RAM estimates used for admission
-    control and the resource bar.
-  * `perSessionHeapMB` — passed to Chrome as `--js-flags=--max-old-space-size=...`
-    to cap each renderer's V8 heap.
-  * `enforceMode` — `reject` (default: block new sessions when over limit) or
-    `stop-oldest` (automatically remove the oldest session when over limit).
-* `optimizations`:
-  * `blockImages` (default on) and `blockFonts` (default on) — block image/font
-    requests in Chrome via `Network.setBlockedURLs`, reducing RAM and bandwidth.
-    Video segments (`.mp4`/`.ts`/`.m3u8`), player scripts, and Twitch API calls
-    are never blocked.
-  * `disableChat` — optionally block `irc-ws.chat.twitch.tv` websocket traffic
-    (chat is not needed for counting).
-* `monitorIntervalMs` — playback recheck interval (default 30 s).
-* `statusServer.enabled`, `statusServer.port` — local JSON/SSE status stream.
+- **Playback** sets the default quality, mute state, and GPU preference. A session can fall back to Auto when a quality is unavailable. Audio-only mode still decodes low-quality video.
+- **Limits** sets the memory budget, estimates per browser and session, and what happens when the estimate exceeds the budget.
+- **Proxies** separates browser connection settings from web proxy sites. Use **Add entry** at the top of either list. Avoid putting credentials in addresses.
+- **Optimizations** controls image, web font, and chat loading.
+- **Status and checks** shows the check interval and local status URLs.
 
-Additional runtime optimizations: one shared Chrome browser with tabs is used
-when no custom proxies are configured; dead proxy sites are removed; empty
-proxy browser instances are closed immediately; logs are bounded in memory;
-blocked resource rules and heap limits keep per-tab memory lower. Use `--gpu`
-if you have a GPU and prefer hardware compositing.
+Changes show a **Saved** toast after confirmation. Press **Enter** or leave a text field to save it. **Escape** reverts an edit.
 
-CLI flags: `-gui` / `--gui`, `--channel <name>`, `--sessions <n>`, `--quality <q>`,
-`--proxy <url>` (repeatable), `--gpu`, `--config <path>`, `--no-tui`, `--help`.
+### Tested web proxy sites catalog
 
-### Login-gated streams (Blocked / Twitch Error #1000)
+`data/webProxySites.json` is the repository list of website proxy sites that were tested working for the channel submission step (22 sites, checked 2026-12-27). The shipped config still rotates through only the original six sites; the rest are opt-in. Add any URL from the catalog in **Settings → Proxies → Web proxy sites** (or in `webProxySites` in `config.json`). Sessions automatically use that site's input/submit selectors from the catalog; known slow result pages submit through an isolated hidden target, sites that open a result tab (My-Proxy, VPNBook) have the result tab adopted and the old tab closed, and unknown custom sites use generic form detection.
 
-Some channels only allow logged-in viewers (subscriber-only streams or another
-login restriction). For guests Twitch returns an IVS master playlist with no
-playable variants (`AUTHORIZATION_REASONS: AUTHZ_NOT_LOGGED_IN`) and the player
-shows “The video download was cancelled. Please try again. (Error #1000) Click
-Here to Reload Player”. Reloading or clicking Play cannot fix an authorization
-error. The app reports this as:
+<details>
+<summary>All 22 tested working web proxy sites</summary>
 
-`Blocked — Twitch requires login for this stream (player Error #1000)`
+| Site | URL | Family |
+| --- | --- | --- |
+| Proxyium | `https://www.proxyium.com/` | Proxyium |
+| CroxyProxy | `https://www.croxyproxy.com/` | Reflect4 |
+| CroxyProxy.net | `https://www.croxyproxy.net/` | Reflect4 |
+| Croxy.org | `https://www.croxy.org/` | Reflect4 |
+| Croxy.network | `https://www.croxy.network/` | Reflect4 |
+| BlockAway | `https://www.blockaway.net/` | Reflect4 |
+| hide.me Web Proxy | `https://hide.me/en/proxy` | hide.me |
+| 4everproxy | `https://www.4everproxy.com/` | ForeverProxy |
+| HideIP | `https://www.hideip.co/` | ForeverProxy |
+| SSLSecureProxy | `https://www.sslsecureproxy.com/` | ForeverProxy |
+| Stop Block | `https://www.stop-block.com/` | ForeverProxy |
+| Proxy.al | `https://www.proxy.al/` | ForeverProxy |
+| BlewPass | `https://www.blewpass.com/` | ForeverProxy |
+| FreeVideoProxy | `https://www.freevideoproxy.com/` | ForeverProxy |
+| WebProxyFree | `https://www.webproxyfree.net/` | WebProxyFree |
+| UnblockVideos | `https://www.unblockvideos.com/` | UnblockVideos |
+| ProxySite.one | `https://www.proxysite.one/` | Didsoft |
+| My-Proxy | `https://www.my-proxy.com/` | Didsoft (opens a result tab) |
+| Unblock Proxy | `https://unblockproxy.win/` | Didsoft |
+| Unblock Websites | `https://unblock-websites.com/` | Didsoft |
+| ProxyWeb | `https://www.proxyweb.net/` | ProxyWeb (home page can take ~15-20 s) |
+| VPNBook Web Proxy | `https://www.vpnbook.com/webproxy` | VPNBook (opens a result tab) |
 
-and stops reloading those tabs on every check.
+Dead domains, Cloudflare-challenged pages, sites that only redirect directly, and sites whose proxy backend returned errors for Twitch were excluded. Free proxy sites change often; retest before relying on one.
 
-If you have a Twitch account that is allowed to watch the channel (a subscriber
-for subscriber-only broadcasts), you can let the app use your Twitch login
-cookies. They are read from environment variables only and are never written to
-`config.json`, logs, status snapshots, or the GUI:
+To opt into every tested site in `config.json`:
 
-```powershell
-# raw auth-token cookie value, or a full "auth-token=..." cookie header
-$env:TWITCH_AUTH_TOKEN = '<paste auth-token cookie value>'
-node src/index.js -gui
-
-# or a file containing only the token
-$env:TWITCH_AUTH_TOKEN_FILE = 'C:\Users\you\twitch-token.txt'
-node src/index.js -gui
-
-# or a full cookie export (Netscape cookies.txt or JSON array) from a browser
-$env:TWITCH_COOKIE_FILE = 'C:\Users\you\twitch-cookies.txt'
-node src/index.js -gui
+```sh
+node -e "const fs=require('node:fs');const c=require('./data/webProxySites.json');const p='./config.json';const cfg=fs.existsSync(p)?JSON.parse(fs.readFileSync(p,'utf8')):{};cfg.webProxySites=c.sites.map(s=>s.url);fs.writeFileSync(p,JSON.stringify(cfg,null,2)+'\n')"
 ```
 
-To get the `auth-token` value, open twitch.tv while logged in, then DevTools →
-Application → Cookies → `https://www.twitch.tv` → copy `auth-token`. Cookies are
-injected into each Chrome instance when it starts. The account must be allowed
-to watch the stream; for subscriber-only broadcasts that means an active
-subscription. Multiple sessions share that one Twitch login, so Twitch may count
-that account differently than separate guests.
+</details>
 
-### Reading the session results
+## Terminal shortcuts
 
-Submitting a URL is only an attempt. The console (or TUI) reports each browser session as:
+| Keys | Action |
+| --- | --- |
+| `↑` / `↓` or `k` / `j` | Select a session |
+| `a` / `d` / `r` | Add, remove, or reload |
+| `q` / `m` / `o` | Change quality, toggle mute, or toggle audio-only mode |
+| `p` / `s` | Edit the session proxy or open settings |
+| `x` | Remove all sessions |
+| `h` or `?` | Show help |
+| `Q` or `Ctrl+C` | Quit |
 
-* **Playing:** a visible player associated with the requested channel advanced
-  across multiple observations over at least two seconds, with presented frames
-  advancing when the browser exposes that information.
-* **Unverified:** the player could not be identified or inspected, is paused or
-  stalled, or is displaying a recognized advertisement.
-* **Blocked:** a recognized access challenge, offline notice, player gate, or
-  login-required player error (Error #1000) is visible.
-* **Failed:** navigation, form submission, tab access, or video playback failed.
+<details>
+<summary>Configuration and local status endpoints</summary>
 
-The checker looks inside visible frames and uses the channel/player URL or
-canonical page metadata to identify the requested channel. A proxy that hides
-this evidence remains unverified. Page markup and ad indicators can change, so
-these are conservative browser observations, not a guarantee that Twitch counted
-a viewer. Twitch's
-[Get Streams API](https://dev.twitch.tv/docs/api/reference/#get-streams) exposes
-an aggregate viewer count; it cannot attribute a count increase to one of these
-browser sessions.
+The app stores settings in `config.json` in the working directory. Use `--config <path>` to select another file.
 
-Totals reflect observed outcomes, including failures. After setup, the program
-pauses for 30 seconds between monitoring passes and reports status changes.
-Each pass takes additional time to inspect all submitted sessions. Identical
-proxy URLs do not prove duplicate viewers and no longer cause tabs to be replaced.
-Press Ctrl+C to close the browser.
+| Setting | Purpose |
+| --- | --- |
+| `channel`, `sessions` | Channel and starting session count |
+| `quality`, `muted`, `audioOnly`, `useGPU` | Playback defaults |
+| `limits.memoryLimitMB` | Estimated app memory budget in MB |
+| `limits.sessionMemoryMB`, `limits.browserMemoryMB` | Inputs to the memory estimate |
+| `limits.perSessionHeapMB` | Renderer JavaScript heap cap |
+| `limits.enforceMode` | Reject a new session or close the oldest one |
+| `proxies`, `webProxySites` | Browser connections and web proxy sites |
+| `optimizations` | Image, font, and chat preferences |
+| `monitorIntervalMs` | Time between checks in milliseconds |
+| `statusServer.enabled`, `statusServer.port` | Local status service and port. Port `0` selects an available port. |
 
-Run regression tests with `npm test`. The optional browser checks use only local
-fixture pages and require working Chrome setup:
+Use the address shown under **Status and checks** or in the terminal. `GET /status` returns a JSON snapshot. `GET /events` provides Server-Sent Events for session changes, viewer counts, resources, logs, and configuration updates.
 
-```bash
+Keep these endpoints local. Their responses can contain channel names, connection details, and activity logs.
+
+</details>
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| A session stays **Blocked** | Check the reason in the session pane. If Twitch requires an account or subscription, confirm access on Twitch. |
+| A session stays **Unverified** | Check whether playback is paused, loading, or showing an ad. |
+| The app declines a new session | Select **Memory** and compare the estimate with the configured limit. Close unused sessions if needed. |
+| Chrome exits on Ubuntu | Check `chromedriver.log` for `No usable sandbox!` and review [Chromium’s AppArmor guidance](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md). |
+| The star count is missing | GitHub may be unavailable or rate-limiting requests. The repository link still works. |
+
+## Community and privacy
+
+[Join Discord](https://discord.gg/HVpmQWMs8F) for help or [report a bug](https://github.com/TONKAFREAK/Twitch-View-Bot/issues/new). Include your OS, Node.js version, and the exact error. Remove access tokens, cookies, and private addresses from screenshots or logs.
+
+Select **Star** in the footer and confirm on [GitHub](https://github.com/TONKAFREAK/Twitch-View-Bot). The footer reads the public star count. Update checks run on demand and compare file identifiers locally. They never upload your files or install changes.
+
+The desktop looks up public Twitch profile pictures through [DecAPI](https://docs.decapi.me/twitch) and falls back to [Unavatar](https://web.unavatar.io/twitch). The terminal prompts use DecAPI for inline pictures in [iTerm2](https://iterm2.com/documentation-images.html) and [WezTerm](https://wezterm.org/imgcat.html). Other terminals and unavailable pictures use initials. The history file stores names and counts only.
+
+## Development
+
+Run `npm test` for the regression suite. The optional browser checks use local fixtures and require Chrome.
+
+```sh
 node --test test/browser/playback.test.js test/browser/streamBridge.test.js test/browser/proxy.test.js
 ```
 
-### Chrome exits immediately on Ubuntu
+## License
 
-If startup fails with `SessionNotCreatedError`, check `chromedriver.log` in the
-project directory. If it contains `No usable sandbox!`, Ubuntu's AppArmor user
-namespace restrictions may be preventing Selenium's downloaded Chrome from
-starting. Chrome and ChromeDriver can have matching versions and still hit this
-error.
+Tonka ViewBot is available under the [PolyForm Noncommercial License 1.0.0](LICENSE). You can use, modify, and share the software for the purposes the license permits. Selling this version, bundling it with a paid product, or charging for access to a hosted version generally requires separate permission from the rights holders.
 
-For full driver diagnostics, run `CHROMEDRIVER_VERBOSE=1 node src/index.js`.
+The license lists permitted personal and organizational uses. When sharing a copy, include the license or its URL and retain all required notices.
 
-For the default Selenium cache on Ubuntu 24.04+, run this once as your normal
-user from the project directory (it requests your sudo password):
+Earlier releases and material distributed under the [Apache License 2.0](LICENSES/Apache-2.0.txt) retain those permissions. Third-party code and assets keep their own licenses.
 
-```bash
-bash scripts/allow-selenium-chrome.sh
-node src/index.js
-```
-
-The script validates and installs an AppArmor profile for only
-`$HOME/.cache/selenium/chrome/linux64/*/chrome`. It allows Chrome to create its
-sandbox, including after Selenium updates Chrome. Review the generated profile
-without installing it with `bash scripts/allow-selenium-chrome.sh --print`.
-The profile grants user namespace access to any executable at that path, so keep
-that cache under your control. See the
-[Chromium documentation](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md)
-for background. Chrome's sandbox remains enabled.
-
-## Support
----
-> If have any questions feel free to join my [Discord](https://discord.gg/HVpmQWMs8F) server and ask!!
-
-## Full disclaimer
----
-This project was established to contribute to open-source collaboration and showcase the educational value of reverse engineering. Although its primary purpose is for learning and understanding, users must be aware that altering viewer metrics on platforms such as Twitch violates their Terms of Service and could lead to legal repercussions. We urge users to engage with this tool responsibly. Misuse is solely at your discretion and risk. Discussions promoting illegal activities will be promptly removed.
-
-# TANK YOU FOR USING MY SOFTWARE! ❤
-
+**Thank you for using Tonka ViewBot!** ❤️
