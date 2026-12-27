@@ -1023,6 +1023,8 @@
             state.snapshot.config = result.config;
             state.lastConfigSaveAt = Date.now();
             if (state.view === 'settings') {
+                // A successful retry can arrive after the original switch rolled back.
+                syncSettingOptions($('#settings-content'));
                 state.renderedSettingsConfig = JSON.stringify(result.config);
                 state.renderedSettingsTopic = state.topic;
             }
@@ -1272,21 +1274,27 @@
         return `<input class="field${type === 'number' ? ' prices' : ''}" type="${type}" data-field-path="${esc(path)}" value="${esc(value)}"${min !== null ? ` min="${min}"` : ''}${max !== null ? ` max="${max}"` : ''}${step !== null ? ` step="${step}"` : ''}${placeholder ? ` placeholder="${esc(placeholder)}"` : ''} data-unit="${esc(unit)}">`;
     }
 
-    function listEditorHtml(path, items, placeholder) {
-        const rows = (items && items.length ? items : []).map((item, index) => `
+    function listRowHtml(path, item, index, placeholder) {
+        return `
             <div class="proxy-row" data-list-row="${index}">
                 <input class="field prices" type="text" data-list-path="${esc(path)}" data-list-index="${index}" value="${esc(item)}" placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false">
                 <button class="icon-btn soft danger" type="button" data-list-remove aria-label="Remove entry" data-tip="Remove entry">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5h6v2M7 7l1 12h8l1-12"></path></svg>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <use href="#trash-can"></use>
+                    </svg>
                 </button>
-            </div>`).join('');
+            </div>`;
+    }
+
+    function listEditorHtml(path, items, placeholder) {
+        const rows = (items || []).map((item, index) => listRowHtml(path, item, index, placeholder)).join('');
         return `
-            <div class="proxy-list" data-list-root="${esc(path)}">
-                ${rows || `<p class="pane-note" data-list-empty>None added yet.</p>`}
+            <div class="proxy-list" data-list-root="${esc(path)}" data-placeholder="${esc(placeholder)}">
                 <button class="btn soft sm add-row-btn" type="button" data-list-add="${esc(path)}">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
                     <span>Add entry</span>
                 </button>
+                ${rows || `<p class="pane-note" data-list-empty>None added yet.</p>`}
                 <p class="field-hint">${esc(placeholder)}</p>
             </div>`;
     }
@@ -1321,6 +1329,19 @@
         return { ok: true };
     }
 
+    function syncSettingOptions(root) {
+        for (const sw of $$('[data-switch-path]:not([aria-busy])', root)) {
+            sw.setAttribute('aria-checked', String(!!configValue(sw.dataset.switchPath)));
+        }
+        for (const group of $$('[data-choice-path]', root)) {
+            if (group.dataset.busy === '1') continue;
+            const current = configValue(group.dataset.choicePath);
+            for (const pill of $$('.pill', group)) {
+                pill.setAttribute('aria-pressed', String(pill.dataset.choice === current));
+            }
+        }
+    }
+
     function renderSettings() {
         const snap = state.snapshot;
         const root = $('#settings-content');
@@ -1332,16 +1353,7 @@
         }
         // A live snapshot can arrive mid-transition. Update existing toggles in place.
         if (state.renderedSettingsTopic === topic && (topic === 'playback' || topic === 'optimizations')) {
-            for (const sw of $$('[data-switch-path]:not([aria-busy])', root)) {
-                sw.setAttribute('aria-checked', String(!!configValue(sw.dataset.switchPath)));
-            }
-            for (const group of $$('[data-choice-path]', root)) {
-                if (group.dataset.busy === '1') continue;
-                const current = configValue(group.dataset.choicePath);
-                for (const pill of $$('.pill', group)) {
-                    pill.setAttribute('aria-pressed', String(pill.dataset.choice === current));
-                }
-            }
+            syncSettingOptions(root);
             state.renderedSettingsConfig = JSON.stringify(config);
             return;
         }
@@ -1422,17 +1434,11 @@
                 if (sw.hasAttribute('aria-busy')) return;
                 const path = sw.dataset.switchPath;
                 const next = sw.getAttribute('aria-checked') !== 'true';
-                sw.setAttribute('aria-checked', next ? 'true' : 'false');
+                sw.setAttribute('aria-checked', String(next));
                 sw.setAttribute('aria-busy', 'true');
-                sw.classList.add('pending');
-                const saved = await saveConfigPatch(pathPatch(path, next), { control: sw });
+                await saveConfigPatch(pathPatch(path, next), { control: sw });
                 sw.removeAttribute('aria-busy');
-                sw.classList.remove('pending');
-                if (!saved) {
-                    sw.setAttribute('aria-checked', next ? 'false' : 'true');
-                    sw.classList.add('shake');
-                    setTimeout(() => sw.classList.remove('shake'), 380);
-                }
+                sw.setAttribute('aria-checked', String(!!configValue(path)));
             });
         }
         for (const group of $$('[data-choice-path]', root)) {
@@ -1520,6 +1526,12 @@
                 : 'Use an address like https://www.example.com/.';
 
             const collect = () => $$('input[data-list-path]', listRoot).map((input) => input.value.trim());
+            const updateRowIndices = () => {
+                $$('.proxy-row', listRoot).forEach((row, index) => {
+                    row.dataset.listRow = index;
+                    $('input', row).dataset.listIndex = index;
+                });
+            };
             const ensureEmpty = () => {
                 if (!$$('input[data-list-path]', listRoot).length) {
                     if (!$('[data-list-empty]', listRoot)) {
@@ -1527,7 +1539,7 @@
                         p.className = 'pane-note';
                         p.setAttribute('data-list-empty', '');
                         p.textContent = 'None added yet.';
-                        listRoot.insertBefore(p, $('.add-row-btn', listRoot));
+                        $('[data-list-add]', listRoot).after(p);
                     }
                 } else {
                     const empty = $('[data-list-empty]', listRoot);
@@ -1580,16 +1592,9 @@
                 if (addBtn) {
                     const empty = $('[data-list-empty]', listRoot);
                     if (empty) empty.remove();
-                    const count = $$('input[data-list-path]', listRoot).length;
-                    const row = document.createElement('div');
-                    row.className = 'proxy-row';
-                    row.innerHTML = `
-                        <input class="field prices" type="text" data-list-path="${esc(path)}" data-list-index="${count}" value="" placeholder="${esc(path === 'proxies' ? 'e.g. socks5://203.0.113.10:1080' : 'e.g. https://www.croxyproxy.com/')}" autocomplete="off" spellcheck="false">
-                        <button class="icon-btn soft danger" type="button" data-list-remove aria-label="Remove entry" data-tip="Remove entry">
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5h6v2M7 7l1 12h8l1-12"></path></svg>
-                        </button>`;
-                    const addRow = $('.add-row-btn', listRoot);
-                    listRoot.insertBefore(row, addRow);
+                    addBtn.insertAdjacentHTML('afterend', listRowHtml(path, '', 0, listRoot.dataset.placeholder));
+                    const row = addBtn.nextElementSibling;
+                    updateRowIndices();
                     bindListRow(row, path, listRoot, validate, saveValues, invalidTitle, invalidText, true);
                     row.querySelector('input').focus();
                     return;
@@ -1602,6 +1607,7 @@
                     const hadValue = input.value.trim() !== '';
                     row.dataset.removing = 'true';
                     row.remove();
+                    updateRowIndices();
                     ensureEmpty();
                     const values = collect().filter(Boolean);
                     const current = configValue(path) || [];

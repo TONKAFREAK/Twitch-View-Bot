@@ -246,6 +246,7 @@ svg {
 
 .tabs {
     position: relative;
+    overflow: clip;
     display: inline-flex;
     align-items: center;
     height: 32px;
@@ -1632,8 +1633,8 @@ body:is(.starting, .onboarding-mode) main {
     min-width: 0;
 }
 
-.add-row-btn {
-    margin-top: 4px;
+.setting-row:has(.proxy-list) {
+    align-items: start;
 }
 
 .settings-footnote {
@@ -1678,10 +1679,6 @@ body:is(.starting, .onboarding-mode) main {
     width: fit-content;
     gap: 8px;
     padding: 8px 10px 8px 12px;
-}
-
-.toast.saved .toast-count {
-    display: none;
 }
 
 .toast.saved svg.check {

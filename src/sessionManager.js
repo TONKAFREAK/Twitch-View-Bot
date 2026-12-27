@@ -33,6 +33,7 @@ class SessionManager extends EventEmitter {
             now: deps.now || (() => Date.now()),
         };
         this.browsers = new Map();
+        this.browserCreations = new Map();
         this.sessions = new Map();
         this.nextId = 1;
         this.proxyCursor = 0;
@@ -179,39 +180,57 @@ class SessionManager extends EventEmitter {
         return { ok: true, proxy };
     }
 
+    // All WebDriver commands on one Chrome session share its current window and
+    // cannot run concurrently. Every browser gets a FIFO operation queue.
+    _runBrowserTask(entry, fn) {
+        if (!entry) return Promise.resolve().then(fn);
+        const run = entry.opChain.then(() => fn(), () => fn());
+        entry.opChain = run.catch(() => {});
+        return run;
+    }
+
     async _ensureBrowser(proxy) {
         const key = this._proxyKey(proxy);
         if (this.browsers.has(key)) return this.browsers.get(key);
-        const label = proxy ? `proxy ${proxy.display}` : 'direct connection';
-        this._log(`Starting Chrome (${label})...`);
-        const driver = await this.deps.setupDriver(this.config.useGPU, {
-            proxy: proxy ? proxy.chromeArg : null,
-            optimizations: this.config.optimizations,
-            limits: this.config.limits,
-        });
-        await driver.manage().setTimeouts({ pageLoad: 30000, script: 5000 });
-        try {
-            const authCookies = this.deps.loadTwitchCookies();
-            if (authCookies.length) {
-                const auth = await this.deps.applyTwitchAuth(driver, authCookies);
-                if (auth.applied > 0) {
-                    this._log(`Twitch login loaded (${auth.applied} cookie${auth.applied === 1 ? '' : 's'})`);
-                } else {
-                    this._log(`Twitch login cookie was not applied: ${(auth.failures || []).join('; ') || 'no cookies accepted'}`, 'warn');
+        if (this.browserCreations.has(key)) return this.browserCreations.get(key);
+        const creation = (async () => {
+            const label = proxy ? `proxy ${proxy.display}` : 'direct connection';
+            this._log(`Starting Chrome (${label})...`);
+            const driver = await this.deps.setupDriver(this.config.useGPU, {
+                proxy: proxy ? proxy.chromeArg : null,
+                optimizations: this.config.optimizations,
+                limits: this.config.limits,
+            });
+            await driver.manage().setTimeouts({ pageLoad: 30000, script: 5000 });
+            try {
+                const authCookies = this.deps.loadTwitchCookies();
+                if (authCookies.length) {
+                    const auth = await this.deps.applyTwitchAuth(driver, authCookies);
+                    if (auth.applied > 0) {
+                        this._log(`Twitch login loaded (${auth.applied} cookie${auth.applied === 1 ? '' : 's'})`);
+                    } else {
+                        this._log(`Twitch login cookie was not applied: ${(auth.failures || []).join('; ') || 'no cookies accepted'}`, 'warn');
+                    }
                 }
+            } catch (err) {
+                this._log(`Twitch login cookie failed: ${err.message.split('\n')[0]}`, 'warn');
             }
-        } catch (err) {
-            this._log(`Twitch login cookie failed: ${err.message.split('\n')[0]}`, 'warn');
-        }
-        let bridge = null;
+            let bridge = null;
+            try {
+                bridge = await this.deps.attachBridge(driver, { blockUrls: buildBlockedUrls(this.config.optimizations) });
+            } catch (err) {
+                this._log(`Stream bridge unavailable: ${err.message.split('\n')[0]}`, 'warn');
+            }
+            const entry = { key, proxy, driver, bridge, sessions: new Set(), opChain: Promise.resolve() };
+            this.browsers.set(key, entry);
+            return entry;
+        })();
+        this.browserCreations.set(key, creation);
         try {
-            bridge = await this.deps.attachBridge(driver, { blockUrls: buildBlockedUrls(this.config.optimizations) });
-        } catch (err) {
-            this._log(`Stream bridge unavailable: ${err.message.split('\n')[0]}`, 'warn');
+            return await creation;
+        } finally {
+            this.browserCreations.delete(key);
         }
-        const entry = { key, proxy, driver, bridge, sessions: new Set() };
-        this.browsers.set(key, entry);
-        return entry;
     }
 
     async _closeBrowser(key) {
@@ -282,34 +301,42 @@ class SessionManager extends EventEmitter {
             try {
                 entry = await this._ensureBrowser(proxy);
                 entry.sessions.add(id);
-                const opened = await this.deps.openSession(entry.driver, {
-                    id,
-                    proxySite: session.proxySite,
-                    channel,
-                    playbackUrl: overrides.playbackUrl || session.playbackUrl,
+                await this._runBrowserTask(entry, async () => {
+                    try {
+                        const opened = await this.deps.openSession(entry.driver, {
+                            id,
+                            proxySite: session.proxySite,
+                            channel,
+                            playbackUrl: overrides.playbackUrl || session.playbackUrl,
+                        });
+                        Object.assign(session, opened);
+                        session.channel = channel;
+                        session.proxySite = this._webProxySiteFor(id);
+                        session.browserKey = entry.key;
+                        session.proxy = proxy ? proxy.raw : null;
+                        session.playbackUrl = overrides.playbackUrl || opened.playbackUrl || session.playbackUrl;
+                        session.quality = 'auto';
+                        if (session.status === 'playing') {
+                            session.playSince = this.deps.now();
+                            await this._applySessionControls(session, entry);
+                        }
+                        result.added.push(session);
+                        this._log(`Session ${id} ${session.status.toUpperCase()}: ${session.reason}`);
+                    } catch (err) {
+                        session.status = 'failed';
+                        session.reason = err.message.split('\n')[0];
+                        result.errors.push(session.reason);
+                        this._log(`Session ${id} FAILED: ${session.reason}`, 'error');
+                    }
+                    session.checking = false;
+                    await this._sampleVideoUnlocked(session, entry);
                 });
-                Object.assign(session, opened);
-                session.channel = channel;
-                session.proxySite = this._webProxySiteFor(id);
-                session.browserKey = entry.key;
-                session.proxy = proxy ? proxy.raw : null;
-                session.playbackUrl = overrides.playbackUrl || opened.playbackUrl || session.playbackUrl;
-                session.quality = 'auto';
-                if (session.status === 'playing') {
-                    session.playSince = this.deps.now();
-                    await this._applySessionControls(session, entry);
-                }
-                result.added.push(session);
-                this._log(`Session ${id} ${session.status.toUpperCase()}: ${session.reason}`);
             } catch (err) {
-                if (entry) entry.sessions.add(id);
                 session.status = 'failed';
                 session.reason = err.message.split('\n')[0];
                 result.errors.push(session.reason);
                 this._log(`Session ${id} FAILED: ${session.reason}`, 'error');
             }
-            session.checking = false;
-            await this._sampleVideo(session, entry);
             this._emitUpdate(session);
             this.emit('resources', this.getResources());
         }
@@ -346,7 +373,7 @@ class SessionManager extends EventEmitter {
         }
     }
 
-    async _sampleVideo(session, browser) {
+    async _sampleVideoUnlocked(session, browser) {
         if (!browser || !session.handle) return;
         try {
             await browser.driver.switchTo().window(session.handle);
@@ -355,6 +382,11 @@ class SessionManager extends EventEmitter {
         } catch {
             // Tab may be closed or busy; the next monitoring pass reports it.
         }
+    }
+
+    async _sampleVideo(session, browser) {
+        if (!browser || !session.handle) return;
+        return this._runBrowserTask(browser, () => this._sampleVideoUnlocked(session, browser));
     }
 
     startMonitoring() {
@@ -404,24 +436,27 @@ class SessionManager extends EventEmitter {
                 const previous = `${session.status}:${session.reason}`;
                 session.checking = true;
                 this._emitUpdate(session);
-                try {
-                    await this.deps.refreshSession(entry.driver, session, session.channel);
-                    if (session.status === 'playing') {
-                        if (!session.playSince) session.playSince = this.deps.now();
-                        session.recoveryAttempts = 0;
-                        session.nextRecoveryAt = 0;
-                    } else {
-                        session.playSince = null;
+                await this._runBrowserTask(entry, async () => {
+                    if (this.closed || !this.sessions.has(session.id)) return;
+                    try {
+                        await this.deps.refreshSession(entry.driver, session, session.channel);
+                        if (session.status === 'playing') {
+                            if (!session.playSince) session.playSince = this.deps.now();
+                            session.recoveryAttempts = 0;
+                            session.nextRecoveryAt = 0;
+                        } else {
+                            session.playSince = null;
+                        }
+                    } catch (err) {
+                        session.status = 'failed';
+                        session.reason = `checking playback: ${err.message.split('\n')[0]}`;
                     }
-                } catch (err) {
-                    session.status = 'failed';
-                    session.reason = `checking playback: ${err.message.split('\n')[0]}`;
-                }
-                if (session.status === 'failed') {
-                    await this._autoRecoverFailed(session, entry);
-                }
-                session.checking = false;
-                await this._sampleVideo(session, entry);
+                    if (session.status === 'failed') {
+                        await this._autoRecoverFailed(session, entry);
+                    }
+                    session.checking = false;
+                    await this._sampleVideoUnlocked(session, entry);
+                });
                 if (previous !== `${session.status}:${session.reason}`) {
                     this._log(`Session ${session.id} ${session.status.toUpperCase()}: ${session.reason}`);
                 }
@@ -532,7 +567,7 @@ class SessionManager extends EventEmitter {
         } finally {
             session.recovering = false;
             session.checking = false;
-            await this._sampleVideo(session, entry);
+            await this._sampleVideoUnlocked(session, entry);
             this._emitUpdate(session);
         }
         return recovered;
@@ -561,23 +596,25 @@ class SessionManager extends EventEmitter {
         const session = this.sessions.get(id);
         if (!session) return false;
         const entry = this.browsers.get(session.browserKey);
-        if (entry && session.handle) {
-            try {
-                await entry.driver.switchTo().window(session.handle);
-                await entry.driver.close();
-                // Leave the browser on another tab if any remain open.
-                const handles = await entry.driver.getAllWindowHandles();
-                if (handles.length) await entry.driver.switchTo().window(handles[0]);
-            } catch {
-                // Tab may already be closed; removing it from state is still correct.
-            }
-        }
         this.sessions.delete(id);
         if (entry) {
             entry.sessions.delete(id);
-            if (entry.sessions.size === 0 && entry.key !== '') {
-                await this._closeBrowser(entry.key);
-            }
+            await this._runBrowserTask(entry, async () => {
+                if (session.handle) {
+                    try {
+                        await entry.driver.switchTo().window(session.handle);
+                        await entry.driver.close();
+                        // Leave the browser on another tab if any remain open.
+                        const handles = await entry.driver.getAllWindowHandles();
+                        if (handles.length) await entry.driver.switchTo().window(handles[0]);
+                    } catch {
+                        // Tab may already be closed; removing it from state is still correct.
+                    }
+                }
+                if (entry.sessions.size === 0 && entry.key !== '') {
+                    await this._closeBrowser(entry.key);
+                }
+            });
         }
         this.emit('session:remove', { id });
         this._log(`Removed session ${id}`);
@@ -596,8 +633,10 @@ class SessionManager extends EventEmitter {
         if (!session) return { ok: false, reason: `Session ${id} not found` };
         const entry = this.browsers.get(session.browserKey);
         if (!entry) return { ok: false, reason: `Browser for session ${id} is unavailable` };
-        await entry.driver.switchTo().window(session.handle);
-        return fn(session, entry);
+        return this._runBrowserTask(entry, async () => {
+            await entry.driver.switchTo().window(session.handle);
+            return fn(session, entry);
+        });
     }
 
     async updateSessionQuality(id, quality) {
@@ -686,28 +725,31 @@ class SessionManager extends EventEmitter {
         if (!session) return { ok: false, reason: `Session ${id} not found` };
         const entry = this.browsers.get(session.browserKey);
         if (!entry) return { ok: false, reason: `Browser for session ${id} is unavailable` };
-        try {
-            await entry.driver.switchTo().window(session.handle);
-            const url = session.playbackUrl || `https://www.twitch.tv/${session.channel}`;
-            await entry.driver.get(url);
-            await this.deps.acceptContentGate(entry.driver).catch(() => false);
-            session.playClicked = false;
-            session.stalledChecks = 0;
-            await this.deps.startAndVerify(entry.driver, session, session.channel, this.deps.checkPlayback, this.deps.clickPlayButton, { timeoutMs: 15000, pollMs: 750 });
-            if (session.status === 'playing') session.playSince = this.deps.now();
-            else session.playSince = null;
-            await this._sampleVideo(session, entry);
-            this._emitUpdate(session);
-            this._log(`Session ${id} reloaded: ${session.status.toUpperCase()} - ${session.reason}`);
-            return { ok: session.status === 'playing', status: session.status, reason: session.reason };
-        } catch (err) {
-            session.status = 'failed';
-            session.reason = `reloading: ${err.message.split('\n')[0]}`;
-            session.playSince = null;
-            this._emitUpdate(session);
-            this._log(`Session ${id} reload failed: ${session.reason}`, 'error');
-            return { ok: false, reason: session.reason };
-        }
+        return this._runBrowserTask(entry, async () => {
+            if (!this.sessions.has(id)) return { ok: false, reason: `Session ${id} not found` };
+            try {
+                await entry.driver.switchTo().window(session.handle);
+                const url = session.playbackUrl || `https://www.twitch.tv/${session.channel}`;
+                await entry.driver.get(url);
+                await this.deps.acceptContentGate(entry.driver).catch(() => false);
+                session.playClicked = false;
+                session.stalledChecks = 0;
+                await this.deps.startAndVerify(entry.driver, session, session.channel, this.deps.checkPlayback, this.deps.clickPlayButton, { timeoutMs: 15000, pollMs: 750 });
+                if (session.status === 'playing') session.playSince = this.deps.now();
+                else session.playSince = null;
+                await this._sampleVideoUnlocked(session, entry);
+                this._emitUpdate(session);
+                this._log(`Session ${id} reloaded: ${session.status.toUpperCase()} - ${session.reason}`);
+                return { ok: session.status === 'playing', status: session.status, reason: session.reason };
+            } catch (err) {
+                session.status = 'failed';
+                session.reason = `reloading: ${err.message.split('\n')[0]}`;
+                session.playSince = null;
+                this._emitUpdate(session);
+                this._log(`Session ${id} reload failed: ${session.reason}`, 'error');
+                return { ok: false, reason: session.reason };
+            }
+        });
     }
 
     async updateSessionProxy(id, proxyRaw) {
@@ -736,54 +778,66 @@ class SessionManager extends EventEmitter {
             handle: session.handle,
         };
         try {
-            if (session.handle) {
-                try {
-                    await oldEntry.driver.switchTo().window(session.handle);
-                    await oldEntry.driver.close();
-                } catch {}
-                const handles = await oldEntry.driver.getAllWindowHandles().catch(() => []);
-                if (handles.length) await oldEntry.driver.switchTo().window(handles[0]).catch(() => {});
-            }
-            oldEntry.sessions.delete(id);
-            if (oldEntry.sessions.size === 0 && oldEntry.key !== '') await this._closeBrowser(oldEntry.key);
+            await this._runBrowserTask(oldEntry, async () => {
+                if (session.handle) {
+                    try {
+                        await oldEntry.driver.switchTo().window(session.handle);
+                        await oldEntry.driver.close();
+                    } catch {}
+                    const handles = await oldEntry.driver.getAllWindowHandles().catch(() => []);
+                    if (handles.length) await oldEntry.driver.switchTo().window(handles[0]).catch(() => {});
+                }
+                oldEntry.sessions.delete(id);
+                if (oldEntry.sessions.size === 0 && oldEntry.key !== '') await this._closeBrowser(oldEntry.key);
+            });
             const newEntry = await this._ensureBrowser(targetProxy);
             newEntry.sessions.add(id);
-            Object.assign(session, {
-                proxy: targetProxy ? targetProxy.raw : null,
-                browserKey: newEntry.key,
-                proxySite: this._webProxySiteFor(id),
-                handle: null,
-                submitted: false,
-                status: 'opening',
-                reason: 'Reopening on new proxy...',
-                checking: false,
-                stalledChecks: 0,
-                video: null,
-                addedAt: this.deps.now(),
-                playSince: null,
+            return await this._runBrowserTask(newEntry, async () => {
+                Object.assign(session, {
+                    proxy: targetProxy ? targetProxy.raw : null,
+                    browserKey: newEntry.key,
+                    proxySite: this._webProxySiteFor(id),
+                    handle: null,
+                    submitted: false,
+                    status: 'opening',
+                    reason: 'Reopening on new proxy...',
+                    checking: false,
+                    stalledChecks: 0,
+                    video: null,
+                    addedAt: this.deps.now(),
+                    playSince: null,
+                });
+                this._emitUpdate(session);
+                try {
+                    const opened = await this.deps.openSession(newEntry.driver, {
+                        id,
+                        proxySite: session.proxySite,
+                        channel: session.channel,
+                        playbackUrl: session.playbackUrl,
+                    });
+                    Object.assign(session, opened);
+                    session.proxy = targetProxy ? targetProxy.raw : null;
+                    session.browserKey = newEntry.key;
+                    session.playbackUrl = opened.playbackUrl || session.playbackUrl;
+                    session.quality = 'auto';
+                    if (session.status === 'playing') {
+                        session.playSince = this.deps.now();
+                        await this._applySessionControls(session, newEntry);
+                    }
+                    await this._sampleVideoUnlocked(session, newEntry);
+                    this._emitUpdate(session);
+                    this._log(`Session ${id} moved to ${targetProxy ? targetProxy.display : 'direct connection'}: ${session.status.toUpperCase()}`);
+                    return { ok: true, proxy: session.proxy, status: session.status };
+                } catch (err) {
+                    // Best effort: keep the session record and mark it failed on the new proxy.
+                    session.status = 'failed';
+                    session.reason = `proxy switch failed: ${err.message.split('\n')[0]}`;
+                    this._emitUpdate(session);
+                    this._log(`Session ${id} proxy switch failed: ${session.reason}`, 'error');
+                    return { ok: false, reason: session.reason, previous };
+                }
             });
-            this._emitUpdate(session);
-            const opened = await this.deps.openSession(newEntry.driver, {
-                id,
-                proxySite: session.proxySite,
-                channel: session.channel,
-                playbackUrl: session.playbackUrl,
-            });
-            Object.assign(session, opened);
-            session.proxy = targetProxy ? targetProxy.raw : null;
-            session.browserKey = newEntry.key;
-            session.playbackUrl = opened.playbackUrl || session.playbackUrl;
-            session.quality = 'auto';
-            if (session.status === 'playing') {
-                session.playSince = this.deps.now();
-                await this._applySessionControls(session, newEntry);
-            }
-            await this._sampleVideo(session, newEntry);
-            this._emitUpdate(session);
-            this._log(`Session ${id} moved to ${targetProxy ? targetProxy.display : 'direct connection'}: ${session.status.toUpperCase()}`);
-            return { ok: true, proxy: session.proxy, status: session.status };
         } catch (err) {
-            // Best effort: keep the session record and mark it failed on the new proxy.
             session.status = 'failed';
             session.reason = `proxy switch failed: ${err.message.split('\n')[0]}`;
             this._emitUpdate(session);

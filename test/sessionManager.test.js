@@ -7,6 +7,7 @@ function createEnv(options = {}) {
     const calls = {
         setupDriver: [], opened: [], refreshed: [], navigated: [], quit: [], closedTabs: [],
         bridgesClosed: 0, quality: [], muted: [], startAndVerify: 0, gates: 0,
+        openActive: 0, maxConcurrentOpens: 0,
     };
     const drivers = [];
     const statusById = new Map(options.statusById || []);
@@ -16,6 +17,7 @@ function createEnv(options = {}) {
     const setupDriver = async (useGPU, config) => {
         const id = drivers.length + 1;
         calls.setupDriver.push({ id, useGPU, config });
+        if (options.setupDelayMs) await new Promise((resolve) => setTimeout(resolve, options.setupDelayMs));
         const driver = {
             id,
             currentWindow: null,
@@ -41,25 +43,32 @@ function createEnv(options = {}) {
     };
     const attachBridge = async () => ({ close: async () => { calls.bridgesClosed++; } });
     const openSession = async (driver, request) => {
-        if (openFailures > 0) {
-            openFailures--;
-            calls.opened.push({ driverId: driver.id, failed: true, ...request });
-            throw new Error('Proxy unavailable');
+        calls.openActive++;
+        calls.maxConcurrentOpens = Math.max(calls.maxConcurrentOpens, calls.openActive);
+        try {
+            if (options.openDelayMs) await new Promise((resolve) => setTimeout(resolve, options.openDelayMs));
+            if (openFailures > 0) {
+                openFailures--;
+                calls.opened.push({ driverId: driver.id, failed: true, ...request });
+                throw new Error('Proxy unavailable');
+            }
+            calls.opened.push({ driverId: driver.id, ...request });
+            const id = request.id;
+            return {
+                id,
+                proxySite: request.proxySite,
+                handle: `tab-${driver.id}-${id}-${calls.opened.length}`,
+                submitted: true,
+                playClicked: false,
+                status: 'playing',
+                reason: 'Video advancing',
+                pageUrl: request.playbackUrl,
+                playbackUrl: request.playbackUrl,
+                checkedAt: new Date().toISOString(),
+            };
+        } finally {
+            calls.openActive--;
         }
-        calls.opened.push({ driverId: driver.id, ...request });
-        const id = request.id;
-        return {
-            id,
-            proxySite: request.proxySite,
-            handle: `tab-${driver.id}-${id}-${calls.opened.length}`,
-            submitted: true,
-            playClicked: false,
-            status: 'playing',
-            reason: 'Video advancing',
-            pageUrl: request.playbackUrl,
-            playbackUrl: request.playbackUrl,
-            checkedAt: new Date().toISOString(),
-        };
     };
     const refreshSession = async (driver, session) => {
         calls.refreshed.push({ driverId: driver.id, id: session.id });
@@ -140,6 +149,21 @@ test('adds sessions through a shared browser and emits live status updates', asy
     await manager.close();
     assert.deepEqual(env.calls.quit, [1]);
     assert.equal(env.calls.bridgesClosed, 1);
+});
+
+test('concurrent addSessions calls share one Chrome and serialize tab operations', async () => {
+    const env = createEnv({ setupDelayMs: 30, openDelayMs: 25 });
+    const manager = new SessionManager(baseConfig(), env.deps);
+    const [first, second] = await Promise.all([manager.addSessions(2), manager.addSessions(2)]);
+    assert.equal(env.calls.setupDriver.length, 1, 'one shared Chrome is created even when calls overlap');
+    assert.equal(env.calls.maxConcurrentOpens, 1, 'openSession never runs concurrently on one browser');
+    assert.equal(first.errors.length, 0);
+    assert.equal(second.errors.length, 0);
+    assert.equal(manager.sessions.size, 4);
+    assert.ok([...manager.sessions.values()].every((session) => session.status === 'playing'));
+    assert.equal(manager.browsers.size, 1, 'the browser map has one entry');
+    assert.deepEqual([...manager.sessions.values()].map((session) => session.id).sort(), [1, 2, 3, 4]);
+    await manager.close();
 });
 
 test('loads Twitch login cookies into each Chrome instance when configured', async () => {
