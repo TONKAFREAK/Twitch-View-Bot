@@ -69,6 +69,8 @@ before(async () => {
             case '/login-required': return res.end(playerPage({ notice: '<div data-a-target="player-overlay-content-gate"><div>The video download was cancelled. Please try again. (Error #1000)</div><button>Click Here to Reload Player</button></div>' }));
             case '/framed': return res.end(`<iframe width="640" height="360" src="http://localhost:${server.address().port}/player"></iframe>`);
             case '/proxy': return res.end('<form action="/player"><input id="url" name="url" type="url"></form>');
+            case '/newtab-proxy': return res.end('<form action="/newtab-result" target="_blank"><input id="inputurl" name="url" type="text"></form>');
+            case '/newtab-result': return res.end('<h1>Request submitted</h1>');
             case '/empty-proxy': return res.end('<form action="/submitted"><input id="url" name="url" type="url"></form>');
             case '/submitted': return res.end('<h1>Request submitted</h1>');
             case '/blocked': return res.end('<div id="challenge-running">Verify you are human</div>');
@@ -115,6 +117,22 @@ test('advertisements, challenges, and broken media do not pass', async () => {
         await driver.get(`${origin}/${route}`);
         assert.equal((await checkPlayback(driver, channel, { timeoutMs: 700, pollMs: 100 })).status, expected, route);
     }
+});
+
+test('a proxy form that opens its result in a new tab keeps the result tab and closes the proxy tab', async () => {
+    const before = await driver.getAllWindowHandles();
+    const verify = (browser, target) => checkPlayback(browser, target, { timeoutMs: 6000, pollMs: 200 });
+    const session = await openSession(driver, { id: 9, proxySite: `${origin}/newtab-proxy`, channel, playbackUrl: `${origin}/player` }, verify, noPlayFallback);
+    assert.equal(session.status, 'playing');
+    assert.equal(session.pageUrl, `${origin}/player`);
+    const after = await driver.getAllWindowHandles();
+    assert.equal(after.length, before.length + 1, 'one result tab added; old proxy tab closed');
+    assert.equal(await driver.getCurrentUrl(), `${origin}/player`);
+    assert.ok(after.includes(session.handle));
+    // Clean up the session tab for following tests.
+    await driver.close();
+    const remaining = await driver.getAllWindowHandles();
+    if (remaining.length) await driver.switchTo().window(remaining[0]);
 });
 
 test('login-gated Error #1000 overlay reports login requirement instead of a Play interaction', async () => {

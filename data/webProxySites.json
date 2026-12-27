@@ -1,0 +1,252 @@
+{
+  "updated": "2026-12-27",
+  "testedWith": "https://www.twitch.tv/aib_poker_models",
+  "notes": "Tested working free website-proxy sites for the channel submission step. Only sites that loaded a URL input and accepted a Twitch channel URL in headless Chrome are listed. The default config still uses only the six original sites; the rest are opt-in from Settings -> Proxies -> Web proxy sites or config.json webProxySites.",
+  "defaultSites": [
+    "https://proxyium.com/",
+    "https://www.croxyproxy.com/",
+    "https://www.blockaway.net/",
+    "https://www.croxy.org",
+    "https://www.croxy.network",
+    "https://www.croxyproxy.net"
+  ],
+  "sites": [
+    {
+      "url": "https://www.proxyium.com/",
+      "name": "Proxyium",
+      "family": "Proxyium",
+      "input": "#unique-form-control",
+      "submit": "#unique-btn-blue",
+      "newTab": false,
+      "default": true,
+      "status": "working",
+      "checkedAt": "2026-12-27"
+    },
+    {
+      "url": "https://www.croxyproxy.com/",
+      "name": "CroxyProxy",
+      "family": "Reflect4",
+      "input": "#url",
+      "submit": "#requestSubmit",
+      "newTab": false,
+      "default": true,
+      "status": "working",
+      "checkedAt": "2026-12-27"
+    },
+    {
+      "url": "https://www.croxyproxy.net/",
+      "name": "CroxyProxy.net",
+      "family": "Reflect4",
+      "input": "#url",
+      "submit": "#requestSubmit",
+      "newTab": false,
+      "default": true,
+      "status": "working",
+      "checkedAt": "2026-12-27"
+    },
+    {
+      "url": "https://www.croxy.org/",
+      "name": "Croxy.org",
+      "family": "Reflect4",
+      "input": "#url",
+      "submit": "#requestSubmit",
+      "newTab": false,
+      "default": true,
+      "status": "working",
+      "checkedAt": "2026-12-27"
+    },
+    {
+      "url": "https://www.croxy.network/",
+      "name": "Croxy.network",
+      "family": "Reflect4",
+      "input": "#url",
+      "submit": "#requestSubmit",
+      "newTab": false,
+      "default": true,
+      "status": "working",
+      "checkedAt": "2026-12-27"
+    },
+    {
+      "url": "https://www.blockaway.net/",
+      "name": "BlockAway",
+      "family": "Reflect4",
+      "input": "#url",
+      "submit": "#requestSubmit",
+      "newTab": false,
+      "default": true,
+      "status": "working",
+      "checkedAt": "2026-12-27"
+    },
+    {
+      "url": "https://hide.me/en/proxy",
+      "name": "hide.me Web Proxy",
+      "family": "hide.me",
+      "input": "#proxy-form-url",
+      "submit": "button[type=\"submit\"]",
+      "newTab": false,
+      "status": "working",
+      "checkedAt": "2026-12-27",
+      "isolatedSubmit": true
+    },
+    {
+      "url": "https://www.4everproxy.com/",
+      "name": "4everproxy",
+      "family": "ForeverProxy",
+      "input": "input[name=\"u\"]",
+      "submit": "button[type=\"submit\"]",
+      "newTab": false,
+      "status": "working",
+      "checkedAt": "2026-12-27",
+      "isolatedSubmit": true
+    },
+    {
+      "url": "https://www.hideip.co/",
+      "name": "HideIP",
+      "family": "ForeverProxy",
+      "input": "input[name=\"u\"]",
+      "submit": "button[type=\"submit\"]",
+      "newTab": false,
+      "status": "working",
+      "checkedAt": "2026-12-27",
+      "isolatedSubmit": true
+    },
+    {
+      "url": "https://www.sslsecureproxy.com/",
+      "name": "SSLSecureProxy",
+      "family": "ForeverProxy",
+      "input": "input[name=\"u\"]",
+      "submit": "#submit-form",
+      "newTab": false,
+      "status": "working",
+      "checkedAt": "2026-12-27",
+      "isolatedSubmit": true
+    },
+    {
+      "url": "https://www.stop-block.com/",
+      "name": "Stop Block",
+      "family": "ForeverProxy",
+      "input": "input[name=\"u\"]",
+      "submit": "button[type=\"submit\"]",
+      "newTab": false,
+      "status": "working",
+      "checkedAt": "2026-12-27",
+      "isolatedSubmit": true
+    },
+    {
+      "url": "https://www.proxy.al/",
+      "name": "Proxy.al",
+      "family": "ForeverProxy",
+      "input": "input[name=\"u\"]",
+      "submit": "button[type=\"submit\"]",
+      "newTab": false,
+      "status": "working",
+      "checkedAt": "2026-12-27",
+      "isolatedSubmit": true
+    },
+    {
+      "url": "https://www.blewpass.com/",
+      "name": "BlewPass",
+      "family": "ForeverProxy",
+      "input": "input[name=\"u\"]",
+      "submit": "button[type=\"submit\"]",
+      "newTab": false,
+      "status": "working",
+      "checkedAt": "2026-12-27",
+      "isolatedSubmit": true
+    },
+    {
+      "url": "https://www.freevideoproxy.com/",
+      "name": "FreeVideoProxy",
+      "family": "ForeverProxy",
+      "input": "input[name=\"u\"]",
+      "submit": "#submit-form",
+      "newTab": false,
+      "status": "working",
+      "checkedAt": "2026-12-27",
+      "isolatedSubmit": true
+    },
+    {
+      "url": "https://www.webproxyfree.net/",
+      "name": "WebProxyFree",
+      "family": "WebProxyFree",
+      "input": "input[name=\"u\"]",
+      "submit": "button[type=\"submit\"]",
+      "newTab": false,
+      "status": "working",
+      "checkedAt": "2026-12-27",
+      "isolatedSubmit": true
+    },
+    {
+      "url": "https://www.unblockvideos.com/",
+      "name": "UnblockVideos",
+      "family": "UnblockVideos",
+      "input": "#url",
+      "submit": "#btn_unblock",
+      "newTab": false,
+      "status": "working",
+      "checkedAt": "2026-12-27"
+    },
+    {
+      "url": "https://www.proxysite.one/",
+      "name": "ProxySite.one",
+      "family": "Didsoft",
+      "input": "#inputurl",
+      "submit": "#surfbtn",
+      "newTab": false,
+      "status": "working",
+      "checkedAt": "2026-12-27"
+    },
+    {
+      "url": "https://www.my-proxy.com/",
+      "name": "My-Proxy",
+      "family": "Didsoft",
+      "input": "#inputurl",
+      "submit": "#surfbtn",
+      "newTab": true,
+      "status": "working",
+      "checkedAt": "2026-12-27"
+    },
+    {
+      "url": "https://unblockproxy.win/",
+      "name": "Unblock Proxy",
+      "family": "Didsoft",
+      "input": "#inputurl",
+      "submit": "#surfbtn",
+      "newTab": false,
+      "status": "working",
+      "checkedAt": "2026-12-27"
+    },
+    {
+      "url": "https://unblock-websites.com/",
+      "name": "Unblock Websites",
+      "family": "Didsoft",
+      "input": "#inputurl",
+      "submit": "#surfbtn",
+      "newTab": false,
+      "status": "working",
+      "checkedAt": "2026-12-27"
+    },
+    {
+      "url": "https://www.proxyweb.net/",
+      "name": "ProxyWeb",
+      "family": "ProxyWeb",
+      "input": "#address_box",
+      "submit": "#go",
+      "newTab": false,
+      "status": "working",
+      "checkedAt": "2026-12-27",
+      "isolatedSubmit": true
+    },
+    {
+      "url": "https://www.vpnbook.com/webproxy",
+      "name": "VPNBook Web Proxy",
+      "family": "VPNBook",
+      "input": "#url",
+      "submit": "button[type=\"submit\"]",
+      "newTab": true,
+      "status": "working",
+      "checkedAt": "2026-12-27",
+      "isolatedSubmit": true
+    }
+  ]
+}

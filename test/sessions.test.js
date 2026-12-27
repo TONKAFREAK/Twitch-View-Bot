@@ -6,32 +6,37 @@ const { printSummary } = require('../src/cli');
 function fakeDriver(failAt) {
     let opened = false;
     let loaded = false;
+    let submitted = false;
     let currentUrl = '';
     const loadedUrls = [];
     const input = {
         isDisplayed: async () => true,
         isEnabled: async () => true,
         clear: async () => {},
-        sendKeys: async () => { if (failAt === 'submit') throw new Error('Submission failed'); },
+        sendKeys: async () => { if (failAt === 'submit') throw new Error('Submission failed'); submitted = true; },
     };
-    return {
+    const driver = {
         loadedUrls,
+        selectors: [],
         switchTo: () => ({
             newWindow: async () => { await Promise.resolve(); opened = true; },
             window: async () => { if (failAt === 'closed') throw new Error('Tab closed'); },
         }),
         getWindowHandle: async () => { assert.equal(opened, true); return 'new-tab'; },
+        getAllWindowHandles: async () => ['new-tab'],
         get: async (url) => {
             if (failAt === 'load') throw new Error('Proxy unavailable');
             loaded = true;
             currentUrl = url;
+            submitted = false;
             loadedUrls.push(url);
         },
         getCurrentUrl: async () => {
             assert.equal(loaded, true);
-            return currentUrl;
+            return submitted ? `${currentUrl.replace(/\/+$/, '')}/submitted` : currentUrl;
         },
         findElements: async (selector) => {
+            if (selector && selector.value) driver.selectors.push(selector.value);
             if (failAt === 'input') return [];
             if (selector && selector.value && /content-classification|Dismiss content classification/.test(selector.value)) return [];
             return [input];
@@ -42,6 +47,7 @@ function fakeDriver(failAt) {
             return result;
         },
     };
+    return driver;
 }
 const request = { id: 1, proxySite: 'https://proxy.invalid', channel: 'fixture_channel' };
 
@@ -142,6 +148,99 @@ test('a session stalled on two checks reloads its playback page to restart playb
     assert.deepEqual(gets, [session.pageUrl]);
     assert.equal(session.playClicked, false);
     assert.equal(session.status, 'playing');
+});
+
+test('catalog adapters pick the right input and submit the form through an isolated target', async () => {
+    const { findAdapter } = require('../src/webProxyCatalog');
+    const adapter = findAdapter('https://www.hideip.co/');
+    assert.equal(adapter.input, 'input[name="u"]');
+    assert.equal(adapter.isolatedSubmit, true);
+
+    const loadedUrls = [];
+    const openedInputs = [];
+    const injectedScripts = [];
+    const input = {
+        isDisplayed: async () => true,
+        isEnabled: async () => true,
+        clear: async () => {},
+        sendKeys: async () => {},
+    };
+    const driver = {
+        switchTo: () => ({
+            newWindow: async () => {},
+            window: async () => {},
+        }),
+        getWindowHandle: async () => 'proxy-tab',
+        getAllWindowHandles: async () => ['proxy-tab'],
+        get: async (url) => { loadedUrls.push(url); },
+        getCurrentUrl: async () => loadedUrls[loadedUrls.length - 1],
+        executeScript: async (script, ...args) => {
+            injectedScripts.push({ script, args });
+            if (/location\.href/.test(script)) return loadedUrls[loadedUrls.length - 1];
+            if (/__viewbot_submit_frame/.test(script)) return { ok: true };
+            return null;
+        },
+        findElements: async (selector) => {
+            if (selector && selector.value && selector.value.includes('input[name="u"]')) openedInputs.push(selector.value);
+            if (selector && selector.value && /content-classification|Dismiss content classification/.test(selector.value)) return [];
+            return [input];
+        },
+        wait: async (predicate) => predicate(),
+    };
+    const session = await openSession(driver, { id: 7, proxySite: 'https://www.hideip.co/', channel: request.channel },
+        async () => ({ status: 'playing', reason: 'Video advancing' }),
+        async () => ({ clicked: false }));
+    assert.equal(session.status, 'playing');
+    assert.equal(session.handle, 'proxy-tab', 'the session stays in the proxy tab when submission is isolated');
+    assert.ok(openedInputs.length > 0, 'the catalog input selector is tried first');
+    assert.ok(injectedScripts.some((entry) => /__viewbot_submit_frame/.test(entry.script)), 'catalog form submits into a hidden iframe target');
+    assert.ok(loadedUrls.includes('https://www.hideip.co/'));
+    assert.equal(loadedUrls[loadedUrls.length - 1], 'https://www.twitch.tv/fixture_channel');
+});
+
+test('unknown proxy sites fall back to Enter/click and adopt a result tab that opens in a new window', async () => {
+    const handles = ['start-tab'];
+    const closed = [];
+    const loadedUrls = [];
+    let submitted = false;
+    const input = {
+        isDisplayed: async () => true,
+        isEnabled: async () => true,
+        clear: async () => {},
+        sendKeys: async () => {
+            submitted = true;
+            if (!handles.includes('result-tab')) handles.push('result-tab');
+        },
+    };
+    const driver = {
+        current: 'start-tab',
+        switchTo: () => ({
+            newWindow: async () => { handles.push('proxy-tab'); driver.current = 'proxy-tab'; },
+            window: async (handle) => {
+                if (!handles.includes(handle)) throw new Error(`No such window ${handle}`);
+                driver.current = handle;
+            },
+        }),
+        getWindowHandle: async () => driver.current,
+        getAllWindowHandles: async () => [...handles],
+        get: async (url) => { loadedUrls.push(url); submitted = false; },
+        getCurrentUrl: async () => (submitted ? 'https://us6.my-proxy.com/index.php?q=abc' : loadedUrls[loadedUrls.length - 1]),
+        getTitle: async () => 'index.php - Twitch',
+        close: async () => { closed.push(driver.current); handles.splice(handles.indexOf(driver.current), 1); },
+        findElements: async (selector) => {
+            if (selector && selector.value && /content-classification|Dismiss content classification/.test(selector.value)) return [];
+            return [input];
+        },
+        wait: async (predicate) => predicate(),
+    };
+    const session = await openSession(driver, { id: 8, proxySite: 'https://unknown-proxy.invalid/', channel: request.channel },
+        async () => ({ status: 'playing', reason: 'Video advancing' }),
+        async () => ({ clicked: false }));
+    assert.equal(session.status, 'playing');
+    assert.equal(session.handle, 'result-tab', 'the result tab becomes the session tab');
+    assert.deepEqual(closed, ['proxy-tab'], 'the old proxy tab is closed');
+    assert.ok(loadedUrls.includes('https://unknown-proxy.invalid/'));
+    assert.equal(loadedUrls[loadedUrls.length - 1], 'https://www.twitch.tv/fixture_channel');
 });
 
 test('a login-gated stream is reported honestly and is not reloaded every check', async () => {
