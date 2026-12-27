@@ -1,23 +1,16 @@
 const readline = require('readline');
 const chalk = require('chalk');
 const { summarizeSessions } = require('./sessions');
+const { TONKA_BANNER } = require('./banner');
 
-const tonka = `
-\t\t\t  ▄▄▄█████▓ ▒█████   ███▄    █  ██ ▄█▀▄▄▄         
-\t\t\t  ▓  ██▒ ▓▒▒██▒  ██▒ ██ ▀█   █  ██▄█▒▒████▄       
-\t\t\t  ▒ ▓██░ ▒░▒██░  ██▒▓██  ▀█ ██▒▓███▄░▒██  ▀█▄     
-\t\t\t  ░ ▓██▓ ░ ▒██   ██░▓██▒  ▐▌██▒▓██ █▄░██▄▄▄▄██    
-\t\t\t    ▒██▒ ░ ░ ████▓▒░▒██░   ▓██░▒██▒ █▄▓█   ▓██▒   
-\t\t\t    ▒ ░░   ░ ▒░▒░▒░ ░ ▒░   ▒ ▒ ▒ ▒▒ ▓▒▒▒   ▓▒█░   
-\t\t\t      ░      ░ ▒ ▒░ ░ ░░   ░ ▒░░ ░▒ ▒░ ▒   ▒▒ ░   
-\t\t\t    ░      ░ ░ ░ ▒     ░   ░ ░ ░ ░░ ░  ░   ▒      
-\t\t\t               ░ ░           ░ ░  ░        ░  ░   
-\tIf you encounter any issues with the code, feel free to join my Discord for support.
-\t\t\t\t   https://discord.gg/HVpmQWMs8F\n\n`;
+const tonka = TONKA_BANNER;
+
+function printBanner(stream = process.stdout) {
+    stream.write(`${chalk.red(tonka)}\n\n`);
+}
 
 function promptQuestion() {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    console.log(chalk.red(tonka));
 
     return new Promise((resolve, reject) => {
         rl.question(chalk.green("Use GPU? (y/n): "), (useGPU) => {
@@ -67,4 +60,4 @@ function promptExit(sessions, streamer, twitchViewerCount) {
     }
 }
 
-module.exports = { promptQuestion, promptExit, printSummary };
+module.exports = { promptQuestion, promptExit, printSummary, printBanner, TONKA_BANNER };

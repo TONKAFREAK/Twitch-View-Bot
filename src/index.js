@@ -1,7 +1,7 @@
 const chalk = require("chalk");
 const path = require("node:path");
 const fs = require("node:fs");
-const { promptQuestion, printSummary } = require("./cli");
+const { promptQuestion, printSummary, printBanner } = require("./cli");
 const { SessionManager } = require("./sessionManager");
 const { createViewerCountMonitor } = require("./twitchViewerCount");
 const { startStatusServer } = require("./statusServer");
@@ -315,6 +315,7 @@ async function main(argv = process.argv.slice(2)) {
     }
 
     // Plain mode (non-TTY, --no-tui, or scripts).
+    printBanner();
     let initialCount = args.sessions !== null ? Math.max(0, Math.floor(args.sessions)) : manager.config.sessions;
     if (!manager.config.channel) {
         const data = await promptQuestion();

@@ -1,4 +1,5 @@
 const { QUALITY_CHOICES } = require('./sessionControl');
+const { BANNER_LINES } = require('./banner');
 
 const C = {
     reset: '\x1b[0m',
@@ -25,6 +26,7 @@ const COL = {
     muted: [100, 116, 139],
     selectedBg: [30, 41, 59],
     panelTitle: [56, 189, 248],
+    bannerRed: [232, 38, 48],
 };
 
 const ANSI_RE = /\x1b\[[0-9;]*m/g;
@@ -197,6 +199,25 @@ function renderLogsPanel(snapshot, width, maxLines) {
         return `${dim(time)} ${paint(entry.message, color)}`;
     });
     return box('ACTIVITY', logs.length ? logs : [dim('No activity yet.')], width, COL.blue);
+}
+
+function bannerBlock(width, color = COL.bannerRed) {
+    const w = Math.max(1, width);
+    const maxWidth = Math.max(...BANNER_LINES.map((line) => line.length));
+    const left = Math.max(0, Math.floor((w - maxWidth) / 2));
+    return BANNER_LINES.map((line) => fit(`${' '.repeat(left)}${paint(line, color)}`, w));
+}
+
+function renderBanner(width, height, options = {}) {
+    const w = Math.max(1, width);
+    const h = Math.max(1, height || 34);
+    const block = bannerBlock(w, options.color || COL.bannerRed);
+    const top = Math.max(0, Math.floor((h - block.length) / 2));
+    return Array.from({ length: h }, (_, index) => {
+        const offset = index - top;
+        if (offset < 0 || offset >= block.length) return ' '.repeat(w);
+        return block[offset];
+    });
 }
 
 function renderFooter(state, width) {
@@ -380,6 +401,9 @@ class Tui {
         };
         this.renderTimer = null;
         this.messageTimer = null;
+        this.splashTimer = null;
+        this.optionsSplash = options.splash !== false;
+        this.splash = false;
         this.closed = false;
         this.boundData = (chunk) => this.handleInput(chunk);
         this.boundResize = () => this.render();
@@ -432,14 +456,30 @@ class Tui {
             this.state.selected = Math.max(0, snapshot.sessions.length - 1);
         }
         let lines;
-        if (this.state.view === 'settings') {
+        if (this.splash) {
+            if (this.state.modal) {
+                const block = bannerBlock(width);
+                const modalLines = renderModal(this.state.modal, width);
+                const total = block.length + 1 + modalLines.length;
+                const top = Math.max(0, Math.floor((height - total) / 2));
+                lines = Array.from({ length: height }, () => '');
+                for (let i = 0; i < block.length && top + i < height; i++) lines[top + i] = block[i];
+                const modalStart = top + block.length + 1;
+                for (let i = 0; i < modalLines.length && modalStart + i < height; i++) {
+                    const leftPad = Math.max(0, Math.floor((width - visibleLength(modalLines[i])) / 2));
+                    lines[modalStart + i] = ' '.repeat(leftPad) + modalLines[i];
+                }
+            } else {
+                lines = renderBanner(width, height);
+            }
+        } else if (this.state.view === 'settings') {
             lines = renderSettings(snapshot.config, { ...this.state, settingsIndex: this.state.settingsIndex }, width, height);
         } else if (this.state.view === 'help') {
             lines = renderHelp(width, height);
         } else {
             lines = renderDashboard(snapshot, this.state, width, height);
         }
-        if (this.state.modal) {
+        if (this.state.modal && !this.splash) {
             const modalLines = renderModal(this.state.modal, width);
             const start = Math.max(0, Math.floor((height - modalLines.length) / 2));
             for (let i = 0; i < modalLines.length && start + i < lines.length; i++) {
@@ -452,8 +492,24 @@ class Tui {
         process.stdout.write(frame);
     }
 
+    dismissSplash() {
+        if (!this.splash) return;
+        if (this.splashTimer) clearTimeout(this.splashTimer);
+        this.splashTimer = null;
+        this.splash = false;
+    }
+
     start() {
         this.closed = false;
+        this.splash = this.optionsSplash && Boolean(process.stdout.isTTY);
+        if (this.splash) {
+            this.splashTimer = setTimeout(() => {
+                this.splashTimer = null;
+                this.splash = false;
+                this.scheduleRender();
+            }, 2400);
+            this.splashTimer.unref?.();
+        }
         if (process.stdout.isTTY) process.stdout.write('\x1b[?1049h\x1b[?25l');
         if (process.stdin.isTTY) process.stdin.setRawMode(true);
         process.stdin.resume();
@@ -468,6 +524,7 @@ class Tui {
     stop() {
         if (this.closed) return;
         this.closed = true;
+        this.dismissSplash();
         if (this.renderTimer) clearInterval(this.renderTimer);
         if (this.pendingRender) clearTimeout(this.pendingRender);
         if (this.messageTimer) clearTimeout(this.messageTimer);
@@ -496,6 +553,7 @@ class Tui {
             this.onQuit();
             return;
         }
+        if (this.splash && !this.state.modal) this.dismissSplash();
         if (this.state.modal) {
             this.handleModalInput(text);
             return;
@@ -747,6 +805,7 @@ module.exports = {
     renderSettings,
     renderHelp,
     renderModal,
+    renderBanner,
     formatMB,
     formatDuration,
     statusBadge,

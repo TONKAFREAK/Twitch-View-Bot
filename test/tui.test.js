@@ -5,6 +5,7 @@ const {
     renderSettings,
     renderHelp,
     renderModal,
+    renderBanner,
     statusBadge,
     formatMB,
     formatDuration,
@@ -140,6 +141,55 @@ test('Tui applies settings, saves config, and renders dashboard/settings/help vi
         assert.equal(tui.state.view, 'dashboard');
     } finally {
         process.stdout.write = originalWrite;
+        tui.stop();
+    }
+});
+
+test('terminal banner renders the TONKA art and Discord support lines', () => {
+    let plain = '';
+    const { printBanner, TONKA_BANNER } = require('../src/cli');
+    printBanner({ write: (text) => { plain += text; } });
+    const plainText = stripAnsi(plain);
+    assert.match(plainText, /If you encounter any issues with the code, feel free to join my Discord for support\./);
+    assert.match(plainText, /https:\/\/discord\.gg\/HVpmQWMs8F/);
+    assert.match(TONKA_BANNER, /██/);
+    const lines = renderBanner(100, 34);
+    assert.equal(lines.length, 34);
+    assert.ok(lines.every((line) => stripAnsi(line).length <= 100));
+    const frame = stripAnsi(lines.join('\n'));
+    assert.match(frame, /If you encounter any issues with the code/);
+    assert.match(frame, /https:\/\/discord\.gg\/HVpmQWMs8F/);
+    assert.ok(lines.some((line) => line.includes('\x1b[38;2;232;38;48m')), 'banner is drawn in red');
+});
+
+test('Tui shows the banner splash on a TTY and dismisses it on input', () => {
+    const EventEmitter = require('node:events');
+    const { Tui } = require('../src/tui');
+    const manager = new EventEmitter();
+    manager.config = normalizeConfig({ channel: 'fixture_channel' });
+    manager.getSnapshot = () => snapshot;
+    manager.getSessionList = () => snapshot.sessions;
+    manager.updateConfig = () => manager.config;
+    const tui = new Tui(manager, { configPath: 'config.json', splash: true });
+    const originalWrite = process.stdout.write;
+    const originalIsTTY = process.stdout.isTTY;
+    let output = '';
+    try {
+        Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
+        process.stdout.write = (chunk) => { output += chunk; return true; };
+        tui.start();
+        const splashText = stripAnsi(output);
+        assert.match(splashText, /If you encounter any issues with the code/);
+        assert.match(splashText, /https:\/\/discord\.gg\/HVpmQWMs8F/);
+        assert.equal(tui.splash, true);
+        output = '';
+        tui.handleInput('s');
+        assert.equal(tui.splash, false);
+        tui.render();
+        assert.match(stripAnsi(output), /SETTINGS/);
+    } finally {
+        process.stdout.write = originalWrite;
+        Object.defineProperty(process.stdout, 'isTTY', { value: originalIsTTY, configurable: true });
         tui.stop();
     }
 });
