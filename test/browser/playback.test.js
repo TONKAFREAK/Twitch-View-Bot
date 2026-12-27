@@ -66,6 +66,7 @@ before(async () => {
             case '/no-button': return res.end(playerPage({ button: false }));
             case '/gate': return res.end(playerPage({ gate: true }));
             case '/covered': return res.end(playerPage({ covered: true }));
+            case '/login-required': return res.end(playerPage({ notice: '<div data-a-target="player-overlay-content-gate"><div>The video download was cancelled. Please try again. (Error #1000)</div><button>Click Here to Reload Player</button></div>' }));
             case '/framed': return res.end(`<iframe width="640" height="360" src="http://localhost:${server.address().port}/player"></iframe>`);
             case '/proxy': return res.end('<form action="/player"><input id="url" name="url" type="url"></form>');
             case '/empty-proxy': return res.end('<form action="/submitted"><input id="url" name="url" type="url"></form>');
@@ -114,6 +115,17 @@ test('advertisements, challenges, and broken media do not pass', async () => {
         await driver.get(`${origin}/${route}`);
         assert.equal((await checkPlayback(driver, channel, { timeoutMs: 700, pollMs: 100 })).status, expected, route);
     }
+});
+
+test('login-gated Error #1000 overlay reports login requirement instead of a Play interaction', async () => {
+    await driver.get(`${origin}/login-required`);
+    const playback = await checkPlayback(driver, channel, { timeoutMs: 500, pollMs: 100 });
+    assert.equal(playback.status, 'blocked');
+    assert.match(playback.reason, /requires login.*Error #1000/);
+    const click = await clickPlayButton(driver, channel, { timeoutMs: 300, pollMs: 100 });
+    assert.equal(click.clicked, false);
+    assert.equal(click.status, 'blocked');
+    assert.equal(click.reason, playback.reason);
 });
 
 test('successful form submission without a player remains unverified', async () => {

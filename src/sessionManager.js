@@ -8,6 +8,7 @@ const { checkPlayback } = require('./playback');
 const { setSessionQuality, setSessionMuted, readVideoState, normalizeQuality, QUALITY_CHOICES } = require('./sessionControl');
 const { normalizeProxyUrl } = require('./proxyUtils');
 const { normalizeConfig, mergeConfig } = require('./config');
+const { loadTwitchCookies, applyTwitchCookies } = require('./twitchAuth');
 
 const MB = 1024 * 1024;
 
@@ -27,6 +28,8 @@ class SessionManager extends EventEmitter {
             setSessionQuality: deps.setSessionQuality || setSessionQuality,
             setSessionMuted: deps.setSessionMuted || setSessionMuted,
             readVideoState: deps.readVideoState || readVideoState,
+            loadTwitchCookies: deps.loadTwitchCookies || loadTwitchCookies,
+            applyTwitchAuth: deps.applyTwitchAuth || applyTwitchCookies,
             now: deps.now || (() => Date.now()),
         };
         this.browsers = new Map();
@@ -187,6 +190,19 @@ class SessionManager extends EventEmitter {
             limits: this.config.limits,
         });
         await driver.manage().setTimeouts({ pageLoad: 30000, script: 5000 });
+        try {
+            const authCookies = this.deps.loadTwitchCookies();
+            if (authCookies.length) {
+                const auth = await this.deps.applyTwitchAuth(driver, authCookies);
+                if (auth.applied > 0) {
+                    this._log(`Twitch login loaded (${auth.applied} cookie${auth.applied === 1 ? '' : 's'})`);
+                } else {
+                    this._log(`Twitch login cookie was not applied: ${(auth.failures || []).join('; ') || 'no cookies accepted'}`, 'warn');
+                }
+            }
+        } catch (err) {
+            this._log(`Twitch login cookie failed: ${err.message.split('\n')[0]}`, 'warn');
+        }
         let bridge = null;
         try {
             bridge = await this.deps.attachBridge(driver, { blockUrls: buildBlockedUrls(this.config.optimizations) });

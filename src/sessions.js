@@ -3,6 +3,22 @@ const { checkPlayback } = require('./playback');
 const { clickPlayButton, acceptContentGate } = require('./playButton');
 
 const NOT_RETRYABLE = /No identifiable player|Multiple candidate/i;
+// A login-gated stream (for example a subscriber-only broadcast) returns an
+// IVS master playlist with no playable variants and Twitch player Error #1000.
+// Reloading the tab cannot fix an authorization error, so skip the periodic
+// stalled-page reload while that reason is showing.
+const LOGIN_REQUIRED = /requires login|requires a logged-in account|AUTHZ_NOT_LOGGED_IN|Error #1000/i;
+
+function matchesPlaybackUrl(currentUrl, expectedUrl) {
+    try {
+        const current = new URL(currentUrl);
+        const expected = new URL(expectedUrl);
+        const normalizePath = (path) => path.replace(/\/+$/, '');
+        return current.origin === expected.origin && normalizePath(current.pathname) === normalizePath(expected.pathname);
+    } catch {
+        return false;
+    }
+}
 
 async function openPlaybackPage(driver, url) {
     try {
@@ -16,6 +32,34 @@ async function openPlaybackPage(driver, url) {
             throw err;
         }
     }
+}
+
+// The proxy site submits its form asynchronously and can still finish a
+// navigation after an immediate direct driver.get(). Wait briefly for the
+// direct Twitch URL to actually stick; if the proxy page won the race, load
+// the real Twitch page again so cookies and direct media authorization apply.
+async function ensurePlaybackPage(driver, url, { force = false, attempts = 3 } = {}) {
+    let shouldLoad = force;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+        if (!shouldLoad) {
+            try {
+                const current = await driver.getCurrentUrl();
+                if (matchesPlaybackUrl(current, url)) return true;
+            } catch {
+                // The page may be between navigations; try loading it below.
+            }
+        }
+        await openPlaybackPage(driver, url);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        shouldLoad = false;
+        try {
+            const current = await driver.getCurrentUrl();
+            if (matchesPlaybackUrl(current, url)) return true;
+        } catch {
+            // Checked once more on the next attempt.
+        }
+    }
+    return false;
 }
 
 async function openSession(driver, { id, proxySite, channel, playbackUrl }, verify = checkPlayback, start = clickPlayButton) {
@@ -58,8 +102,12 @@ async function openSession(driver, { id, proxySite, channel, playbackUrl }, veri
         await input.sendKeys(Key.ENTER);
         session.submitted = true;
         if (session.playbackUrl) {
+            // Let the proxy's own form submission start navigating before the
+            // direct Twitch page takes over the tab; otherwise a delayed proxy
+            // navigation can override the direct page and break auth/media.
+            await new Promise((resolve) => setTimeout(resolve, 250));
             stage = 'loading channel';
-            await openPlaybackPage(driver, session.playbackUrl);
+            await ensurePlaybackPage(driver, session.playbackUrl);
             stage = 'accepting content gate';
             await acceptContentGate(driver);
         }
@@ -70,7 +118,7 @@ async function openSession(driver, { id, proxySite, channel, playbackUrl }, veri
             // resets it after accepting a mature-content gate). One reload
             // behaves like a viewer refreshing a stuck channel tab.
             stage = 'retrying playback';
-            await openPlaybackPage(driver, session.playbackUrl);
+            await ensurePlaybackPage(driver, session.playbackUrl, { force: true });
             await acceptContentGate(driver);
             await startAndVerify(driver, session, channel, verify, start, { timeoutMs: 20000, pollMs: 750 });
         }
@@ -143,11 +191,11 @@ async function refreshSession(driver, session, channel, verify = checkPlayback, 
             // viewer refreshing a stuck stream tab.
             const lastReload = session.lastReloadAt || 0;
             const reloadUrl = session.playbackUrl || session.pageUrl;
-            if (reloadUrl && session.stalledChecks >= 2 && Date.now() - lastReload > 60000) {
+            if (reloadUrl && session.stalledChecks >= 2 && Date.now() - lastReload > 60000 && !LOGIN_REQUIRED.test(session.reason || '')) {
                 session.lastReloadAt = Date.now();
                 session.stalledChecks = 0;
                 session.playClicked = false;
-                await driver.get(reloadUrl);
+                await ensurePlaybackPage(driver, reloadUrl, { force: true });
                 await acceptContentGate(driver).catch(() => false);
                 await startAndVerify(driver, session, channel, verify, start, { timeoutMs: 15000, pollMs: 750 });
             }
@@ -165,4 +213,4 @@ function summarizeSessions(sessions) {
     return counts;
 }
 
-module.exports = { openSession, refreshSession, startAndVerify, summarizeSessions };
+module.exports = { openSession, refreshSession, startAndVerify, summarizeSessions, matchesPlaybackUrl };

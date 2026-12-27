@@ -262,6 +262,45 @@ if you have a GPU and prefer hardware compositing.
 CLI flags: `-gui` / `--gui`, `--channel <name>`, `--sessions <n>`, `--quality <q>`,
 `--proxy <url>` (repeatable), `--gpu`, `--config <path>`, `--no-tui`, `--help`.
 
+### Login-gated streams (Blocked / Twitch Error #1000)
+
+Some channels only allow logged-in viewers (subscriber-only streams or another
+login restriction). For guests Twitch returns an IVS master playlist with no
+playable variants (`AUTHORIZATION_REASONS: AUTHZ_NOT_LOGGED_IN`) and the player
+shows “The video download was cancelled. Please try again. (Error #1000) Click
+Here to Reload Player”. Reloading or clicking Play cannot fix an authorization
+error. The app reports this as:
+
+`Blocked — Twitch requires login for this stream (player Error #1000)`
+
+and stops reloading those tabs on every check.
+
+If you have a Twitch account that is allowed to watch the channel (a subscriber
+for subscriber-only broadcasts), you can let the app use your Twitch login
+cookies. They are read from environment variables only and are never written to
+`config.json`, logs, status snapshots, or the GUI:
+
+```powershell
+# raw auth-token cookie value, or a full "auth-token=..." cookie header
+$env:TWITCH_AUTH_TOKEN = '<paste auth-token cookie value>'
+node src/index.js -gui
+
+# or a file containing only the token
+$env:TWITCH_AUTH_TOKEN_FILE = 'C:\Users\you\twitch-token.txt'
+node src/index.js -gui
+
+# or a full cookie export (Netscape cookies.txt or JSON array) from a browser
+$env:TWITCH_COOKIE_FILE = 'C:\Users\you\twitch-cookies.txt'
+node src/index.js -gui
+```
+
+To get the `auth-token` value, open twitch.tv while logged in, then DevTools →
+Application → Cookies → `https://www.twitch.tv` → copy `auth-token`. Cookies are
+injected into each Chrome instance when it starts. The account must be allowed
+to watch the stream; for subscriber-only broadcasts that means an active
+subscription. Multiple sessions share that one Twitch login, so Twitch may count
+that account differently than separate guests.
+
 ### Reading the session results
 
 Submitting a URL is only an attempt. The console (or TUI) reports each browser session as:
@@ -271,8 +310,8 @@ Submitting a URL is only an attempt. The console (or TUI) reports each browser s
   advancing when the browser exposes that information.
 * **Unverified:** the player could not be identified or inspected, is paused or
   stalled, or is displaying a recognized advertisement.
-* **Blocked:** a recognized access challenge, offline notice, or player gate is
-  visible.
+* **Blocked:** a recognized access challenge, offline notice, player gate, or
+  login-required player error (Error #1000) is visible.
 * **Failed:** navigation, form submission, tab access, or video playback failed.
 
 The checker looks inside visible frames and uses the channel/player URL or

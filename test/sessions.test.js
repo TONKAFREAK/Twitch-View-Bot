@@ -144,6 +144,32 @@ test('a session stalled on two checks reloads its playback page to restart playb
     assert.equal(session.status, 'playing');
 });
 
+test('a login-gated stream is reported honestly and is not reloaded every check', async () => {
+    const driver = fakeDriver();
+    const gets = [];
+    const originalGet = driver.get;
+    driver.get = async (url) => { gets.push(url); return originalGet(url); };
+    const session = await openSession(driver, request, async () => ({ status: 'playing', reason: 'Video advancing' }));
+    gets.length = 0;
+    session.lastReloadAt = Date.now() - 120000;
+    const noPlay = async () => ({ clicked: false, status: 'unverified', reason: 'No Play button' });
+    for (let check = 0; check < 4; check++) {
+        await refreshSession(driver, session, request.channel,
+            async () => ({ status: 'blocked', reason: 'Twitch requires login for this stream (player Error #1000)' }), noPlay);
+    }
+    assert.equal(session.status, 'blocked');
+    assert.match(session.reason, /requires login.*Error #1000/);
+    assert.equal(gets.length, 0, 'reloading cannot fix a login-gated stream');
+});
+
+test('playback URL matching ignores trailing slashes but rejects proxy rewritten pages', () => {
+    const { matchesPlaybackUrl } = require('../src/sessions');
+    assert.equal(matchesPlaybackUrl('https://www.twitch.tv/fixture_channel', 'https://www.twitch.tv/fixture_channel'), true);
+    assert.equal(matchesPlaybackUrl('https://www.twitch.tv/fixture_channel/', 'https://www.twitch.tv/fixture_channel'), true);
+    assert.equal(matchesPlaybackUrl('https://51.83.128.163/fixture_channel?__cpo=aHR0cHM6Ly93d3cudHdpdGNoLnR2', 'https://www.twitch.tv/fixture_channel'), false);
+    assert.equal(matchesPlaybackUrl('not a url', 'https://www.twitch.tv/fixture_channel'), false);
+});
+
 test('summary uses observed outcomes and never claims requested views were sent', () => {
     const sessions = ['playing', 'unverified', 'blocked', 'failed', 'failed'].map((status) => ({ status }));
     assert.deepEqual(summarizeSessions(sessions), { total: 5, playing: 1, unverified: 1, blocked: 1, failed: 2 });

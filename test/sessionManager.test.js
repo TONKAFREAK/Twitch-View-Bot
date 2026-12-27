@@ -97,6 +97,8 @@ function createEnv(options = {}) {
         deps: {
             setupDriver, attachBridge, openSession, refreshSession, startAndVerify,
             setSessionQuality, setSessionMuted, readVideoState, acceptContentGate,
+            loadTwitchCookies: options.loadTwitchCookies || (() => []),
+            applyTwitchAuth: options.applyTwitchAuth || (async () => ({ applied: 0, total: 0, failures: [] })),
             now: () => currentTime,
         },
     };
@@ -138,6 +140,29 @@ test('adds sessions through a shared browser and emits live status updates', asy
     await manager.close();
     assert.deepEqual(env.calls.quit, [1]);
     assert.equal(env.calls.bridgesClosed, 1);
+});
+
+test('loads Twitch login cookies into each Chrome instance when configured', async () => {
+    const applied = [];
+    const fakeCookies = [{ name: 'auth-token', value: 'secret-token', domain: '.twitch.tv', path: '/', secure: true, httpOnly: true, sameSite: 'Lax' }];
+    const env = createEnv({
+        loadTwitchCookies: () => fakeCookies,
+        applyTwitchAuth: async (driver, cookies) => {
+            applied.push({ driverId: driver.id, cookies });
+            return { applied: cookies.length, total: cookies.length, failures: [] };
+        },
+    });
+    const manager = new SessionManager(baseConfig(), env.deps);
+    const logs = [];
+    manager.on('log', (entry) => logs.push(entry.message));
+    const result = await manager.addSessions(2);
+    assert.equal(result.added.length, 2);
+    assert.equal(applied.length, 1, 'one shared Chrome gets the login cookies once');
+    assert.equal(applied[0].driverId, 1);
+    assert.equal(applied[0].cookies[0].name, 'auth-token');
+    assert.ok(logs.some((message) => /Twitch login loaded \(1 cookie\)/.test(message)));
+    assert.ok(!JSON.stringify(manager.getSnapshot()).includes('secret-token'), 'auth token never appears in snapshots');
+    await manager.close();
 });
 
 test('enforces max session count and estimated memory limits', async () => {

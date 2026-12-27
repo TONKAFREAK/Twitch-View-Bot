@@ -28,7 +28,6 @@ function readPlayerState(channel) {
     const notices = [
         ['failed', '[data-a-target="player-error-message"]', 'Player error'],
         ['blocked', '[data-a-target="offline-channel-main-content"]', 'Channel is offline'],
-        ['blocked', '[data-a-target="content-overlay-gate"], [data-a-target="player-overlay-content-gate"]', 'Player requires user interaction'],
         ['blocked', '#challenge-running, #challenge-error-text, .cf-error-details, iframe[src*="recaptcha"][src*="bframe"]', 'Proxy verification or access challenge'],
         ['unverified', '[data-a-target="video-ad-label"], [data-a-target="video-ad-countdown"]', 'Advertisement visible; stream playback unverified'],
     ];
@@ -36,6 +35,22 @@ function readPlayerState(channel) {
     for (const [status, selector, reason] of notices) {
         if ([...document.querySelectorAll(selector)].some(visible)) {
             issues.push({ status, reason });
+        }
+    }
+    // Twitch reuses the content-overlay container for two different things:
+    // the mature-content "Start Watching" gate (handled by acceptContentGate),
+    // and the player's media error overlay. When Twitch's IVS master playlist
+    // is unavailable (for example AUTHZ_NOT_LOGGED_IN on a login-gated stream)
+    // the player shows "Error #1000" with a "Reload Player" button. That is a
+    // stream authorization problem, not a clickable content gate, so report it
+    // clearly instead of claiming the player merely needs user interaction.
+    const overlayElements = [...document.querySelectorAll('[data-a-target="content-overlay-gate"], [data-a-target="player-overlay-content-gate"]')].filter(visible);
+    if (overlayElements.length) {
+        const overlayText = overlayElements.map((element) => element.innerText || '').join(' ').replace(/\s+/g, ' ').trim();
+        if (/Error #1000|download was cancelled|Reload Player/i.test(overlayText)) {
+            issues.push({ status: 'blocked', reason: 'Twitch requires login for this stream (player Error #1000)' });
+        } else {
+            issues.push({ status: 'blocked', reason: 'Player requires user interaction' });
         }
     }
     const videos = [...document.querySelectorAll('video')]
