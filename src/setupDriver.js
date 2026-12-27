@@ -4,6 +4,56 @@ const fs = require('fs');
 const path = require('path');
 const { normalizeProxyUrl } = require('./proxyUtils');
 
+let normalUserAgentPromise = null;
+
+function buildChrome(options, service) {
+    return new Builder()
+        .forBrowser('chrome')
+        .setChromeOptions(options)
+        .setChromeService(service)
+        .build();
+}
+
+function fallbackUserAgent() {
+    if (process.platform === 'darwin') {
+        return 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+    }
+    if (process.platform === 'linux') {
+        return 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+    }
+    return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+}
+
+// New headless Chrome identifies itself as HeadlessChrome in the User-Agent
+// string. Twitch does not count viewers whose UA advertises headless mode.
+// A --user-agent launch switch fixes the UA while keeping client hints
+// (Sec-CH-UA) and navigator.userAgentData intact, unlike a BiDi/CDP override.
+// Read the real version/platform once, then reuse it for every browser.
+async function resolveNormalUserAgent() {
+    if (!normalUserAgentPromise) {
+        normalUserAgentPromise = (async () => {
+            let probe;
+            try {
+                const options = new chrome.Options();
+                options.addArguments('--headless', '--no-first-run', '--no-default-browser-check', '--lang=en-US');
+                options.addArguments('--mute-audio');
+                const service = new chrome.ServiceBuilder().addArguments('--log-level=OFF');
+                probe = await buildChrome(options, service);
+                const ua = await probe.executeScript('return navigator.userAgent');
+                if (typeof ua === 'string' && ua.trim()) {
+                    return ua.replace(/HeadlessChrome/gi, 'Chrome');
+                }
+            } catch {
+                // Fall back to a generic desktop Chrome UA below.
+            } finally {
+                try { await probe?.quit(); } catch {}
+            }
+            return fallbackUserAgent();
+        })();
+    }
+    return normalUserAgentPromise;
+}
+
 async function setupDriver(useGPU, config = {}) {
     const options = new chrome.Options();
     options.enableBidi();
@@ -55,7 +105,10 @@ async function setupDriver(useGPU, config = {}) {
         // mode, so only disable GPU compositing here.
         options.addArguments('--disable-gpu');
     }
-    options.addExtensions(path.join(__dirname, 'extension', 'adblocker.crx'));
+    // Do not load the bundled adblocker extension. It also blocks Twitch's
+    // Spade and player telemetry endpoints (player.stats.live-video.net,
+    // spade.twitch.tv); Twitch needs those beacons to count a viewer.
+    // Optimization blocking is handled by the stream bridge instead.
 
     options.setAcceptInsecureCerts(true);
 
@@ -69,12 +122,12 @@ async function setupDriver(useGPU, config = {}) {
         service.addArguments('--log-level=WARNING');
     }
 
+    const userAgent = await resolveNormalUserAgent();
+    if (userAgent) options.addArguments(`--user-agent=${userAgent}`);
+
+    let driver;
     try {
-        return await new Builder()
-            .forBrowser('chrome')
-            .setChromeOptions(options)
-            .setChromeService(service)
-            .build();
+        driver = await buildChrome(options, service);
     } catch (error) {
         error.message += `\nChromeDriver startup log: ${logPath}`;
         let log = '';
@@ -88,6 +141,8 @@ async function setupDriver(useGPU, config = {}) {
         }
         throw error;
     }
+
+    return driver;
 }
 
 module.exports = setupDriver;

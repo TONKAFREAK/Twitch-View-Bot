@@ -236,7 +236,7 @@ async function ensurePlaybackPage(driver, url, { force = false, attempts = 3 } =
     return false;
 }
 
-async function openSession(driver, { id, proxySite, channel, playbackUrl }, verify = checkPlayback, start = clickPlayButton) {
+async function openSession(driver, { id, proxySite, channel, playbackUrl, reuseInitialTab = false }, verify = checkPlayback, start = clickPlayButton) {
     const session = {
         id,
         proxySite,
@@ -253,8 +253,17 @@ async function openSession(driver, { id, proxySite, channel, playbackUrl }, veri
     };
     let stage = 'opening tab';
     try {
-        await driver.switchTo().newWindow('tab');
-        session.handle = await driver.getWindowHandle();
+        if (reuseInitialTab) {
+            const existing = await handleList(driver);
+            if (existing.length === 1) {
+                await driver.switchTo().window(existing[0]);
+                session.handle = existing[0];
+            }
+        }
+        if (!session.handle) {
+            await driver.switchTo().newWindow('tab');
+            session.handle = await driver.getWindowHandle();
+        }
         stage = 'loading proxy';
         await driver.get(proxySite);
         const adapter = findAdapter(proxySite);
@@ -308,9 +317,18 @@ async function openSession(driver, { id, proxySite, channel, playbackUrl }, veri
                 }
             }
         } else if (adapter) {
-            // Known catalog site fallback: Enter submits; give it a moment.
-            await sleep(350);
-            outcome = await findNewWindowResult(driver, baselineHandles);
+            // Known catalog site: wait for the proxy submission to navigate to
+            // its result page (or open a result tab) before loading direct
+            // Twitch. Otherwise a slow proxy redirect can replace the direct
+            // playback page later and Twitch won't count that session.
+            outcome = await detectSubmission(driver, { startUrl, baselineHandles, timeoutMs: 6000 });
+            if (!outcome) {
+                const submitButton = await findProxySubmit(driver, adapter);
+                if (submitButton) {
+                    try { await submitButton.click(); } catch {}
+                    outcome = await detectSubmission(driver, { startUrl, baselineHandles, timeoutMs: 2000 });
+                }
+            }
         } else {
             // Unknown custom site: generic detection + submit-button fallback.
             outcome = await detectSubmission(driver, { startUrl, baselineHandles, timeoutMs: 1000 });
@@ -347,6 +365,17 @@ async function openSession(driver, { id, proxySite, channel, playbackUrl }, veri
             await ensurePlaybackPage(driver, session.playbackUrl, { force: true });
             await acceptContentGate(driver);
             await startAndVerify(driver, session, channel, verify, start, { timeoutMs: 20000, pollMs: 750 });
+        }
+        if (session.playbackUrl) {
+            // Guarantee the verified playback lives on the direct Twitch page,
+            // not on a proxy-rewritten copy that Twitch may not count.
+            const current = await safeCurrentUrl(driver);
+            if (current && !matchesPlaybackUrl(current, session.playbackUrl)) {
+                stage = 'restoring direct playback page';
+                await ensurePlaybackPage(driver, session.playbackUrl, { force: true });
+                await acceptContentGate(driver);
+                await startAndVerify(driver, session, channel, verify, start, { timeoutMs: 20000, pollMs: 750 });
+            }
         }
         try {
             session.pageUrl = await driver.executeScript('return window.location.href');
@@ -407,6 +436,15 @@ async function refreshSession(driver, session, channel, verify = checkPlayback, 
     if (!session.submitted || !session.handle) return;
     try {
         await driver.switchTo().window(session.handle);
+        if (session.playbackUrl) {
+            const current = await safeCurrentUrl(driver);
+            if (current && !matchesPlaybackUrl(current, session.playbackUrl)) {
+                // A delayed proxy navigation replaced the direct page; move
+                // playback back to Twitch before judging the session.
+                await ensurePlaybackPage(driver, session.playbackUrl, { force: true });
+                await acceptContentGate(driver).catch(() => false);
+            }
+        }
         await startAndVerify(driver, session, channel, verify, start, { timeoutMs: 5000, pollMs: 750 });
         if (session.status === 'playing') {
             session.stalledChecks = 0;

@@ -261,6 +261,21 @@ test('a login-gated stream is reported honestly and is not reloaded every check'
     assert.equal(gets.length, 0, 'reloading cannot fix a login-gated stream');
 });
 
+test('refreshSession returns playback to the direct Twitch page if a proxy redirect lands later', async () => {
+    const driver = fakeDriver();
+    const session = await openSession(driver, request, async () => ({ status: 'playing', reason: 'Video advancing' }));
+    driver.loadedUrls.length = 0;
+    let hijacked = true;
+    driver.getCurrentUrl = async () => (hijacked
+        ? 'https://51.83.128.163/fixture_channel?__cpo=aHR0cHM6Ly93d3cudHdpdGNoLnR2'
+        : 'https://www.twitch.tv/fixture_channel');
+    driver.get = async (url) => { hijacked = false; driver.loadedUrls.push(url); };
+    const check = async () => ({ status: 'playing', reason: 'Video advancing' });
+    await refreshSession(driver, session, request.channel, check, async () => ({ clicked: true }));
+    assert.deepEqual(driver.loadedUrls, ['https://www.twitch.tv/fixture_channel']);
+    assert.equal(session.status, 'playing');
+});
+
 test('playback URL matching ignores trailing slashes but rejects proxy rewritten pages', () => {
     const { matchesPlaybackUrl } = require('../src/sessions');
     assert.equal(matchesPlaybackUrl('https://www.twitch.tv/fixture_channel', 'https://www.twitch.tv/fixture_channel'), true);

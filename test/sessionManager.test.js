@@ -120,7 +120,7 @@ const baseConfig = (overrides = {}) => normalizeConfig({
     ...overrides,
 });
 
-test('adds sessions through a shared browser and emits live status updates', async () => {
+test('adds sessions in separate Chrome browsers and emits live status updates', async () => {
     const env = createEnv();
     const manager = new SessionManager(baseConfig(), env.deps);
     const events = [];
@@ -130,7 +130,7 @@ test('adds sessions through a shared browser and emits live status updates', asy
     const result = await manager.addSessions(2);
     assert.equal(result.added.length, 2);
     assert.equal(result.errors.length, 0);
-    assert.equal(env.calls.setupDriver.length, 1, 'plain sessions reuse one Chrome browser');
+    assert.equal(env.calls.setupDriver.length, 2, 'each session gets its own visible Chrome browser');
     assert.equal(env.calls.opened.length, 2);
     assert.notEqual(env.calls.opened[0].proxySite, env.calls.opened[1].proxySite, 'web proxy sites rotate');
     assert.equal(env.calls.opened[0].playbackUrl, 'https://www.twitch.tv/fixture_channel');
@@ -140,6 +140,7 @@ test('adds sessions through a shared browser and emits live status updates', asy
     assert.equal(snapshot.sessions[0].status, 'playing');
     assert.equal(snapshot.sessions[0].video.frames, 375);
     assert.equal(snapshot.resources.sessions, 2);
+    assert.equal(snapshot.resources.browsers, 2);
     assert.ok(events.some((event) => event.name === 'session:add'));
     assert.ok(events.some((event) => event.name === 'session:update'));
     assert.ok(events.some((event) => event.name === 'log'));
@@ -147,21 +148,38 @@ test('adds sessions through a shared browser and emits live status updates', asy
     assert.equal(manager.getSnapshot().viewerCount, 7);
     assert.ok(events.some((event) => event.name === 'viewer:count' && event.payload.viewers === 7));
     await manager.close();
-    assert.deepEqual(env.calls.quit, [1]);
-    assert.equal(env.calls.bridgesClosed, 1);
+    assert.deepEqual(env.calls.quit, [1, 2]);
+    assert.equal(env.calls.bridgesClosed, 2);
 });
 
-test('concurrent addSessions calls share one Chrome and serialize tab operations', async () => {
+test('changing channel clears the previous channel viewer count', async () => {
+    const env = createEnv();
+    const manager = new SessionManager(baseConfig(), env.deps);
+    const counts = [];
+    manager.on('viewer:count', (payload) => counts.push(payload));
+    manager.setViewerCount(6);
+    manager.updateConfig({ channel: 'another_channel' });
+    assert.equal(manager.getSnapshot().viewerCount, null);
+    assert.equal(manager.getSnapshot().viewerCountAt, null);
+    assert.deepEqual(counts[counts.length - 1], { viewers: null, time: null });
+    manager.setViewerCount(2);
+    await manager.setChannel('third_channel');
+    assert.equal(manager.viewerCount, null);
+    assert.deepEqual(counts[counts.length - 1], { viewers: null, time: null });
+    assert.equal(counts.length, 4);
+    await manager.close();
+});
+
+test('concurrent addSessions calls create one Chrome per session', async () => {
     const env = createEnv({ setupDelayMs: 30, openDelayMs: 25 });
     const manager = new SessionManager(baseConfig(), env.deps);
     const [first, second] = await Promise.all([manager.addSessions(2), manager.addSessions(2)]);
-    assert.equal(env.calls.setupDriver.length, 1, 'one shared Chrome is created even when calls overlap');
-    assert.equal(env.calls.maxConcurrentOpens, 1, 'openSession never runs concurrently on one browser');
+    assert.equal(env.calls.setupDriver.length, 4, 'each session gets its own Chrome even when calls overlap');
     assert.equal(first.errors.length, 0);
     assert.equal(second.errors.length, 0);
     assert.equal(manager.sessions.size, 4);
     assert.ok([...manager.sessions.values()].every((session) => session.status === 'playing'));
-    assert.equal(manager.browsers.size, 1, 'the browser map has one entry');
+    assert.equal(manager.browsers.size, 4, 'the browser map has one entry per session');
     assert.deepEqual([...manager.sessions.values()].map((session) => session.id).sort(), [1, 2, 3, 4]);
     await manager.close();
 });
@@ -181,10 +199,10 @@ test('loads Twitch login cookies into each Chrome instance when configured', asy
     manager.on('log', (entry) => logs.push(entry.message));
     const result = await manager.addSessions(2);
     assert.equal(result.added.length, 2);
-    assert.equal(applied.length, 1, 'one shared Chrome gets the login cookies once');
-    assert.equal(applied[0].driverId, 1);
+    assert.equal(applied.length, 2, 'each Chrome gets the login cookies once');
+    assert.deepEqual(applied.map((item) => item.driverId), [1, 2]);
     assert.equal(applied[0].cookies[0].name, 'auth-token');
-    assert.ok(logs.some((message) => /Twitch login loaded \(1 cookie\)/.test(message)));
+    assert.equal(logs.filter((message) => /Twitch login loaded \(1 cookie\)/.test(message)).length, 2);
     assert.ok(!JSON.stringify(manager.getSnapshot()).includes('secret-token'), 'auth token never appears in snapshots');
     await manager.close();
 });
@@ -301,7 +319,7 @@ test('a running session can be moved to a custom proxy and back to direct mid-ru
     assert.equal(back.proxy, null);
     assert.equal(manager.getSessionList()[0].proxy, null);
     assert.equal(manager.browsers.size, 1, 'empty proxy Chrome instance is released');
-    assert.deepEqual(env.calls.quit, [2]);
+    assert.deepEqual(env.calls.quit, [1, 2]);
 
     const bad = await manager.updateSessionProxy(1, 'http://user:pass@203.0.113.9:8080');
     assert.equal(bad.ok, false);

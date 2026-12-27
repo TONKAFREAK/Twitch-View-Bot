@@ -47,8 +47,13 @@ function readPlayerState(channel) {
     const overlayElements = [...document.querySelectorAll('[data-a-target="content-overlay-gate"], [data-a-target="player-overlay-content-gate"]')].filter(visible);
     if (overlayElements.length) {
         const overlayText = overlayElements.map((element) => element.innerText || '').join(' ').replace(/\s+/g, ' ').trim();
-        if (/Error #1000|download was cancelled|Reload Player/i.test(overlayText)) {
+        if (/Error #2000|network error/i.test(overlayText)) {
+            // Transient player/network failure; reloading the tab can recover it.
+            issues.push({ status: 'unverified', reason: 'Twitch player network error (Error #2000); reloading' });
+        } else if (/Error #1000|download was cancelled/i.test(overlayText)) {
             issues.push({ status: 'blocked', reason: 'Twitch requires login for this stream (player Error #1000)' });
+        } else if (/Reload Player/i.test(overlayText)) {
+            issues.push({ status: 'unverified', reason: 'Twitch player requested a reload' });
         } else {
             issues.push({ status: 'blocked', reason: 'Player requires user interaction' });
         }

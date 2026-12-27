@@ -227,7 +227,9 @@ async function main(argv = process.argv.slice(2)) {
         }
         console.log(chalk.cyan(`GUI running at ${statusServer.url}`));
         console.log('Opening the app window. Close it or press Ctrl+C here to stop.');
-        await syncViewerMonitor();
+        // The GUI always shows streamer onboarding first; wait for its config
+        // patch before monitoring the previously saved channel or starting
+        // sessions, so stale channel logs/counts never appear at launch.
         guiHandle = launchGuiWindow(statusServer.url);
         if (guiHandle.mode === 'app' && guiHandle.child) {
             guiHandle.child.on('exit', () => {
@@ -238,14 +240,6 @@ async function main(argv = process.argv.slice(2)) {
             console.log(chalk.yellow('Opened the GUI in your default browser. Press Ctrl+C here to stop.'));
         } else {
             console.log(chalk.yellow('No browser executable was found. Open the GUI URL above in any browser. Press Ctrl+C here to stop.'));
-        }
-        if (manager.config.channel) {
-            const initial = args.sessions !== null ? Math.max(0, Math.floor(args.sessions)) : manager.config.sessions;
-            if (initial > 0) {
-                manager.addSessions(initial).catch((err) => {
-                    manager._log(`Add failed: ${err.message.split('\n')[0]}`, 'error');
-                });
-            }
         }
         manager.startMonitoring();
         const stopGui = () => { shutdown().then(() => process.exit(0)); };
@@ -335,7 +329,7 @@ async function main(argv = process.argv.slice(2)) {
         if (!session.checking || session.status !== 'opening') console.log(sessionLine(session));
     });
     manager.on('viewer:count', ({ viewers }) => {
-        console.log(chalk.magenta(`Twitch viewer count: ${viewers}`));
+        if (Number.isFinite(viewers)) console.log(chalk.magenta(`Twitch viewer count: ${viewers}`));
     });
     manager.on('summary', () => {
         if (manager.sessions.size) printSummary(manager.getSessionList(), manager.config.channel, manager.viewerCount);

@@ -61,6 +61,9 @@ class SessionManager extends EventEmitter {
             reason: session.reason || '',
             proxy: session.proxy || null,
             proxyLabel: session.proxy ? normalizeProxyUrl(session.proxy)?.display || session.proxy : session.proxySite || 'direct',
+            proxySite: session.proxySite || null,
+            pageUrl: session.pageUrl || null,
+            playbackUrl: session.playbackUrl || null,
             browserKey: session.browserKey || '',
             quality: session.quality || session.desiredQuality || 'auto',
             desiredQuality: session.desiredQuality || 'auto',
@@ -159,6 +162,13 @@ class SessionManager extends EventEmitter {
         return proxy ? proxy.display : '';
     }
 
+    // Every session gets its own Chrome instance. Twitch only counted the
+    // visible tab when sessions shared one browser; separate processes (each
+    // with a normal Chrome UA and audible playback) count independently.
+    _sessionBrowserKey(proxy, id) {
+        return `${this._proxyKey(proxy)}#session-${id}`;
+    }
+
     canAddSession() {
         const limits = this.config.limits;
         if (limits.maxSessions > 0 && this.sessions.size >= limits.maxSessions) {
@@ -168,9 +178,7 @@ class SessionManager extends EventEmitter {
         if (proxy && proxy.hasCredentials) {
             return { ok: false, reason: `Authenticated proxy ${proxy.display} is not supported by Chrome CLI; use an IP-whitelisted proxy` };
         }
-        const key = this._proxyKey(proxy);
-        const needsBrowser = !this.browsers.has(key);
-        const estimatedMB = this.estimateMemoryMB() + limits.sessionMemoryMB + (needsBrowser ? limits.browserMemoryMB : 0);
+        const estimatedMB = this.estimateMemoryMB() + limits.sessionMemoryMB + limits.browserMemoryMB;
         if (estimatedMB > limits.memoryLimitMB) {
             return {
                 ok: false,
@@ -189,8 +197,8 @@ class SessionManager extends EventEmitter {
         return run;
     }
 
-    async _ensureBrowser(proxy) {
-        const key = this._proxyKey(proxy);
+    async _ensureBrowser(proxy, keyOverride) {
+        const key = keyOverride || this._proxyKey(proxy);
         if (this.browsers.has(key)) return this.browsers.get(key);
         if (this.browserCreations.has(key)) return this.browserCreations.get(key);
         const creation = (async () => {
@@ -272,7 +280,7 @@ class SessionManager extends EventEmitter {
                 channel,
                 proxy: proxy ? proxy.raw : null,
                 proxySite: this._webProxySiteFor(id),
-                browserKey: this._proxyKey(proxy),
+                browserKey: this._sessionBrowserKey(proxy, id),
                 handle: null,
                 submitted: false,
                 playClicked: false,
@@ -299,7 +307,7 @@ class SessionManager extends EventEmitter {
             this._log(`Opening session ${id}${proxy ? ` via ${proxy.display}` : ''}...`);
             let entry = null;
             try {
-                entry = await this._ensureBrowser(proxy);
+                entry = await this._ensureBrowser(proxy, session.browserKey);
                 entry.sessions.add(id);
                 await this._runBrowserTask(entry, async () => {
                     try {
@@ -308,6 +316,7 @@ class SessionManager extends EventEmitter {
                             proxySite: session.proxySite,
                             channel,
                             playbackUrl: overrides.playbackUrl || session.playbackUrl,
+                            reuseInitialTab: true,
                         });
                         Object.assign(session, opened);
                         session.channel = channel;
@@ -356,6 +365,14 @@ class SessionManager extends EventEmitter {
             const muteResult = await this.deps.setSessionMuted(driver, true);
             session.muted = Boolean(muteResult.muted);
             if (!muteResult.ok) this._log(`Session ${session.id}: could not mute (${muteResult.reason || 'unknown'})`, 'warn');
+        } else {
+            // Twitch does not count muted viewers. When the user asked for
+            // sound, explicitly unmute after autoplay in case the player
+            // started muted on its own.
+            try {
+                const unmuteResult = await this.deps.setSessionMuted(driver, false);
+                if (unmuteResult && unmuteResult.ok) session.muted = false;
+            } catch {}
         }
         const targetQuality = session.audioOnly ? '160p' : normalizeQuality(session.desiredQuality);
         if (targetQuality && targetQuality !== 'auto') {
@@ -424,7 +441,7 @@ class SessionManager extends EventEmitter {
                     session.recoveryAttempts = attempt;
                     session.nextRecoveryAt = now + Math.min(300000, 20000 * Math.pow(2, Math.min(4, attempt - 1)));
                     try {
-                        entry = await this._ensureBrowser(normalizeProxyUrl(session.proxy));
+                        entry = await this._ensureBrowser(normalizeProxyUrl(session.proxy), session.browserKey);
                         entry.sessions.add(session.id);
                     } catch (err) {
                         session.status = 'failed';
@@ -456,6 +473,12 @@ class SessionManager extends EventEmitter {
                     }
                     session.checking = false;
                     await this._sampleVideoUnlocked(session, entry);
+                    if (session.status === 'playing' && !session.muted && session.video && session.video.muted) {
+                        try {
+                            const unmute = await this.deps.setSessionMuted(entry.driver, false);
+                            if (unmute && unmute.ok) await this._sampleVideoUnlocked(session, entry);
+                        } catch {}
+                    }
                 });
                 if (previous !== `${session.status}:${session.reason}`) {
                     this._log(`Session ${session.id} ${session.status.toUpperCase()}: ${session.reason}`);
@@ -523,6 +546,7 @@ class SessionManager extends EventEmitter {
                     proxySite: retryProxySite,
                     channel,
                     playbackUrl,
+                    reuseInitialTab: true,
                 });
                 const preservedQuality = session.desiredQuality || 'auto';
                 const preservedMuted = Boolean(session.muted);
@@ -611,7 +635,7 @@ class SessionManager extends EventEmitter {
                         // Tab may already be closed; removing it from state is still correct.
                     }
                 }
-                if (entry.sessions.size === 0 && entry.key !== '') {
+                if (entry.sessions.size === 0) {
                     await this._closeBrowser(entry.key);
                 }
             });
@@ -760,14 +784,14 @@ class SessionManager extends EventEmitter {
         if (targetProxy && targetProxy.hasCredentials) {
             return { ok: false, reason: `Authenticated proxy ${targetProxy.display} is not supported by Chrome CLI; use an IP-whitelisted proxy` };
         }
-        const newKey = this._proxyKey(targetProxy);
+        const newKey = this._sessionBrowserKey(targetProxy, id);
         if (newKey === session.browserKey) return { ok: true, proxy: session.proxy, unchanged: true };
         const oldEntry = this.browsers.get(session.browserKey);
         if (!oldEntry) return { ok: false, reason: `Browser for session ${id} is unavailable` };
         // Check the new browser/session memory before tearing down the old tab.
         const needsNewBrowser = !this.browsers.has(newKey);
         const limits = this.config.limits;
-        const projected = this.estimateMemoryMB() - (needsNewBrowser ? 0 : 0) + (needsNewBrowser ? limits.browserMemoryMB : 0) - (oldEntry.sessions.size === 1 && oldEntry.key !== '' ? limits.browserMemoryMB : 0);
+        const projected = this.estimateMemoryMB() + (needsNewBrowser ? limits.browserMemoryMB : 0) - (oldEntry.sessions.size === 1 ? limits.browserMemoryMB : 0);
         if (projected > limits.memoryLimitMB) {
             return { ok: false, reason: `Memory limit ${limits.memoryLimitMB} MB would be exceeded (estimated ${projected} MB)` };
         }
@@ -788,9 +812,9 @@ class SessionManager extends EventEmitter {
                     if (handles.length) await oldEntry.driver.switchTo().window(handles[0]).catch(() => {});
                 }
                 oldEntry.sessions.delete(id);
-                if (oldEntry.sessions.size === 0 && oldEntry.key !== '') await this._closeBrowser(oldEntry.key);
+                if (oldEntry.sessions.size === 0) await this._closeBrowser(oldEntry.key);
             });
-            const newEntry = await this._ensureBrowser(targetProxy);
+            const newEntry = await this._ensureBrowser(targetProxy, newKey);
             newEntry.sessions.add(id);
             return await this._runBrowserTask(newEntry, async () => {
                 Object.assign(session, {
@@ -814,6 +838,7 @@ class SessionManager extends EventEmitter {
                         proxySite: session.proxySite,
                         channel: session.channel,
                         playbackUrl: session.playbackUrl,
+                        reuseInitialTab: true,
                     });
                     Object.assign(session, opened);
                     session.proxy = targetProxy ? targetProxy.raw : null;
@@ -849,11 +874,21 @@ class SessionManager extends EventEmitter {
     async setChannel(channel) {
         const value = String(channel || '').trim().replace(/^https?:\/\/(www\.)?twitch\.tv\//i, '').replace(/^\/+|\/+$/g, '');
         if (!value) return false;
+        const changed = value !== this.config.channel;
         this.config.channel = value;
+        if (changed) this.resetViewerCount();
         this._log(`Channel set to ${value}`);
         this.emit('config', this.config);
         this.emit('summary', { streamer: value, counts: summarizeSessions([...this.sessions.values()]), viewerCount: this.viewerCount });
         return true;
+    }
+
+    resetViewerCount() {
+        const hadCount = this.viewerCount !== null || this.viewerCountAt !== null;
+        if (!hadCount) return;
+        this.viewerCount = null;
+        this.viewerCountAt = null;
+        this.emit('viewer:count', { viewers: null, time: null });
     }
 
     setViewerCount(count) {
@@ -864,7 +899,9 @@ class SessionManager extends EventEmitter {
     }
 
     updateConfig(patch) {
+        const previousChannel = this.config.channel;
         this.config = normalizeConfig(mergeConfig(this.config, patch));
+        if (this.config.channel !== previousChannel) this.resetViewerCount();
         this._log('Configuration updated');
         this.emit('config', this.config);
         this.emit('resources', this.getResources());

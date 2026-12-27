@@ -413,6 +413,10 @@ class Tui {
         this.manager.on('session:add', () => this.scheduleRender());
         this.manager.on('session:remove', () => this.scheduleRender());
         this.manager.on('viewer:count', ({ viewers }) => {
+            if (!Number.isFinite(viewers)) {
+                this.scheduleRender();
+                return;
+            }
             this.setMessage(`Twitch viewer count: ${viewers}`, 'info', 4000);
         });
         this.manager.on('log', (entry) => {
