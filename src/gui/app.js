@@ -19,16 +19,16 @@
         sse: null,
         pollTimer: null,
         tickTimer: null,
-        savedTimers: {},
         confirmRemove: null,
         onboardingStep: 1,
         onboardingChannel: '',
-        addOpener: null,
-        helpOpener: null,
         pointerTipTimer: null,
         tooltipTarget: null,
         toasts: [],
         lastConfigSaveAt: 0,
+        renderedDetailKey: null,
+        renderedSettingsConfig: null,
+        renderedSettingsTopic: null,
     };
 
     const QUALITY_ORDER = ['auto', '160p', '360p', '480p', '720p', '1080p', 'source'];
@@ -44,6 +44,7 @@
     const STATUS_LABELS = {
         playing: 'Playing',
         opening: 'Opening',
+        recovering: 'Restoring',
         unverified: 'Unverified',
         blocked: 'Blocked',
         failed: 'Failed',
@@ -101,20 +102,32 @@
         return QUALITY_LABELS[value] || String(value || 'Auto');
     }
 
-    function hostOf(value) {
-        if (!value) return '';
-        try {
-            return new URL(value.includes('://') ? value : `http://${value}`).host;
-        } catch {
-            return String(value);
-        }
-    }
+    function proxyDetails(session) {
+        const proxy = String(session.proxy || '').trim();
+        const site = String(session.proxySite || session.proxyLabel || '').trim();
+        if (!proxy && !site) return { type: 'Direct' };
 
-    function proxySummary(session) {
-        if (session.proxy) return `Proxy · ${hostOf(session.proxy)}`;
-        if (session.proxyLabel) return `Site · ${hostOf(session.proxyLabel)}`;
-        if (session.proxySite) return `Site · ${hostOf(session.proxySite)}`;
-        return 'Direct';
+        const raw = proxy || site;
+        const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw);
+        const type = proxy ? 'Custom' : 'Site';
+        try {
+            const url = new URL(hasScheme ? raw : `https://${raw}`);
+            if (proxy) {
+                const protocol = url.protocol.slice(0, -1).toUpperCase();
+                const isIP = /^[\d.]+$/.test(url.hostname) || url.hostname.startsWith('[');
+                return {
+                    type: hasScheme && ['HTTP', 'HTTPS', 'SOCKS4', 'SOCKS5'].includes(protocol) ? protocol : type,
+                    label: isIP ? 'IP' : 'Host',
+                    value: url.hostname,
+                };
+            }
+            if (['http:', 'https:'].includes(url.protocol) && url.hostname && !url.username && !url.password) {
+                return { type, label: 'Site', value: url.host, href: url.href };
+            }
+        } catch {
+            // Never use an unparsed proxy label or a credential-bearing URL as a link.
+        }
+        return { type, label: proxy ? 'IP' : 'Site', value: '–' };
     }
 
     function audioSummary(session) {
@@ -192,29 +205,36 @@
             return existing;
         }
         const persistent = kind === 'error';
-        const duration = toastDuration(title, text, actionLabel);
+        const isSaved = kind === 'saved';
+        const duration = isSaved ? 1800 : toastDuration(title, text, actionLabel);
         const el = document.createElement('div');
-        el.className = 'toast';
+        el.className = isSaved ? 'toast saved' : 'toast';
         el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-        el.innerHTML = `
-            <div class="toast-body">
-                <div class="toast-title">${esc(title)} <span class="toast-count prices"></span></div>
-                ${text ? `<div class="toast-text">${esc(text)}</div>` : ''}
-                ${actionLabel ? '<div class="toast-action"><button class="btn" type="button">' + esc(actionLabel) + '</button></div>' : ''}
-            </div>
-            <button class="toast-close" type="button" aria-label="Dismiss notification" data-tip="Dismiss">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
-            </button>`;
+        if (isSaved) {
+            el.innerHTML = `
+                <svg class="check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg>
+                <span class="toast-title">${esc(title)}</span>`;
+        } else {
+            el.innerHTML = `
+                <div class="toast-body">
+                    <div class="toast-title">${esc(title)} <span class="toast-count prices"></span></div>
+                    ${text ? `<div class="toast-text">${esc(text)}</div>` : ''}
+                    ${actionLabel ? '<div class="toast-action"><button class="btn" type="button">' + esc(actionLabel) + '</button></div>' : ''}
+                </div>
+                <button class="toast-close" type="button" aria-label="Dismiss notification" data-tip="Dismiss">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+                </button>`;
+        }
         const entry = {
             el, key: fullKey, kind, persistent, duration, count: 1,
             timer: null, endsAt: Date.now() + duration, pausedRemaining: null, removed: false,
         };
         const closeBtn = $('.toast-close', el);
-        closeBtn.addEventListener('click', () => removeToast(entry));
+        if (closeBtn) closeBtn.addEventListener('click', () => removeToast(entry));
         bindTooltip(el);
         if (actionLabel) {
             const actionBtn = $('.toast-action .btn', el);
-            actionBtn.addEventListener('click', () => {
+            if (actionBtn) actionBtn.addEventListener('click', () => {
                 removeToast(entry);
                 try { onAction?.(); } catch {}
             });
@@ -250,7 +270,7 @@
 
     function showTooltip(target) {
         const text = target.getAttribute('data-tip');
-        if (!text) return;
+        if (!text || !target.isConnected || !target.getClientRects().length) return;
         state.tooltipTarget = target;
         tooltip.textContent = text;
         tooltip.hidden = false;
@@ -289,18 +309,23 @@
 
     document.addEventListener('pointerover', (event) => {
         const target = event.target.closest?.('[data-tip]');
-        if (!target) return;
+        if (!target || event.pointerType === 'touch') return;
+        if (target.closest('#session-grid') && state.tooltipTarget?.closest('#session-grid')) {
+            showTooltip(target);
+            return;
+        }
         if (state.pointerTipTimer) clearTimeout(state.pointerTipTimer);
         state.pointerTipTimer = setTimeout(() => showTooltip(target), 300);
     });
     document.addEventListener('pointerout', (event) => {
         const target = event.target.closest?.('[data-tip]');
         if (!target) return;
+        if (target.closest('#session-grid') && event.relatedTarget?.closest?.('#session-grid [data-tip]')) return;
         hideTooltip();
     });
     document.addEventListener('focusin', (event) => {
         const target = event.target.closest?.('[data-tip]');
-        if (!target) return;
+        if (!target || !target.matches(':focus-visible')) return;
         if (state.pointerTipTimer) clearTimeout(state.pointerTipTimer);
         state.pointerTipTimer = setTimeout(() => {
             if (document.activeElement === target) showTooltip(target);
@@ -337,16 +362,8 @@
 
     /* Saved feedback */
 
-    function showSaved(name) {
-        const el = $(`#${name}-saved`);
-        if (!el) return;
-        if (state.savedTimers[name]) clearTimeout(state.savedTimers[name]);
-        el.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg><span>Saved</span>`;
-        el.classList.add('show');
-        state.savedTimers[name] = setTimeout(() => {
-            el.classList.remove('show');
-            state.savedTimers[name] = null;
-        }, 1800);
+    function showSaved() {
+        showToast({ title: 'Saved', kind: 'saved', key: 'saved-toast' });
     }
 
     function shake(el) {
@@ -374,7 +391,7 @@
             return;
         }
         if (state.selectedId == null || !state.sessions.has(state.selectedId)) {
-            const playing = list.find((session) => session.status === 'playing');
+            const playing = list.find((session) => statusInfo(session).key === 'playing');
             state.selectedId = (playing || list[0]).id;
         }
     }
@@ -467,6 +484,7 @@
     }
 
     function switchView(view) {
+        cancelRemove();
         state.view = view;
         document.body.dataset.view = view;
         for (const tab of $$('.tab')) {
@@ -481,38 +499,9 @@
             renderOnboarding();
             renderSessions();
             renderDetail();
-            updateLimitsUI();
         }
         updateTabThumb();
         hideTooltip();
-    }
-
-    /* Theme */
-
-    function resolvedTheme(pref) {
-        if (pref === 'dark') return 'dark';
-        if (pref === 'light') return 'light';
-        return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    }
-
-    function applyTheme(pref) {
-        const normalized = ['light', 'dark', 'system'].includes(pref) ? pref : 'system';
-        document.documentElement.dataset.theme = resolvedTheme(normalized);
-        document.documentElement.dataset.themePref = normalized;
-        try { localStorage.setItem('viewbot-theme', normalized); } catch {}
-        for (const button of $$('.theme-btn')) {
-            button.setAttribute('aria-pressed', button.dataset.themePref === normalized ? 'true' : 'false');
-        }
-    }
-
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-        if ((document.documentElement.dataset.themePref || 'system') === 'system') {
-            applyTheme('system');
-        }
-    });
-
-    for (const button of $$('.theme-btn')) {
-        button.addEventListener('click', () => applyTheme(button.dataset.themePref));
     }
 
     /* Viewer header */
@@ -520,7 +509,7 @@
     function renderRollingNumber(value) {
         const el = $('#viewer-number');
         if (!el) return;
-        if (!Number.isFinite(Number(value))) {
+        if (value == null || !Number.isFinite(Number(value))) {
             el.textContent = '–';
             state.lastViewerString = null;
             return;
@@ -538,120 +527,177 @@
 
     function viewerSourceText() {
         if (!state.snapshot) return '';
-        if (!Number.isFinite(Number(state.snapshot.viewerCount))) {
-            return 'Waiting for Twitch’s viewer count from PubSub.';
+        const { viewerCount, viewerCountAt } = state.snapshot;
+        if (viewerCount == null || !Number.isFinite(Number(viewerCount))) {
+            return 'Waiting for the Twitch viewer count';
         }
-        const at = state.snapshot.viewerCountAt;
-        return `Twitch viewer count, from PubSub. Updated ${formatAge(at)}.`;
+        const age = viewerCountAt ? ` · Updated ${formatAge(viewerCountAt)}` : '';
+        return `${Number(viewerCount) === 1 ? 'viewer' : 'viewers'} · Twitch PubSub${age}`;
+    }
+
+    function renderAvatar(channel) {
+        const avatar = $('#channel-avatar');
+        const login = channel.trim().replace(/^@/, '').toLowerCase();
+        if (avatar.dataset.login === login) return;
+        avatar.dataset.login = login;
+        avatar.hidden = !login;
+        avatar.textContent = login.charAt(0).toUpperCase();
+        if (!/^[a-z0-9_]{1,25}$/.test(login)) return;
+
+        // Keep the initial in place until the photo for this channel loads.
+        const photo = new Image();
+        photo.alt = '';
+        photo.referrerPolicy = 'no-referrer';
+        photo.crossOrigin = 'anonymous';
+        photo.decoding = 'async';
+        photo.onload = () => {
+            if (avatar.dataset.login === login) avatar.replaceChildren(photo);
+        };
+        photo.src = `https://unavatar.io/twitch/${login}?fallback=false`;
     }
 
     function renderViewer() {
         const snap = state.snapshot;
         if (!snap) return;
         const channel = snap.channel || '';
+        renderAvatar(channel);
         $('#channel-title').textContent = channel ? channel : 'No channel yet';
-        $('#channel-label').textContent = channel ? 'Now watching' : 'Set up a channel';
         renderRollingNumber(snap.viewerCount);
         $('#viewer-source').textContent = viewerSourceText();
-        document.title = channel ? `${channel} · Twitch view bot` : 'Twitch view bot';
+        document.title = channel ? `${channel} · Tonka ViewBot` : 'Tonka ViewBot';
     }
 
     /* Sessions */
 
+    const sessionGrid = $('#session-grid');
+    const sessionCells = $('#session-cells');
+
+    function statusLabel(key) {
+        return Object.hasOwn(STATUS_LABELS, key) ? STATUS_LABELS[key] : key.charAt(0).toUpperCase() + key.slice(1);
+    }
+
     function statusInfo(session) {
-        if (session.recovering) return { key: 'recovering', label: 'Restoring' };
-        const key = String(session.status || 'opening').toLowerCase();
-        return { key, label: STATUS_LABELS[key] || key.charAt(0).toUpperCase() + key.slice(1) };
+        const key = session.recovering ? 'recovering' : String(session.status || 'opening').toLowerCase();
+        return { key, label: statusLabel(key) };
+    }
+
+    function sessionQuality(session) {
+        if (session.audioOnly && session.quality === 'auto') return 'Audio-only';
+        return qualityLabel(session.quality || session.desiredQuality || 'auto');
+    }
+
+    function renderLegend(counts) {
+        const legend = $('#status-legend');
+        const entries = [...counts].filter(([, count]) => count);
+        const key = JSON.stringify(entries);
+        if (legend.dataset.counts === key) return;
+        legend.dataset.counts = key;
+        legend.hidden = !entries.length;
+        legend.innerHTML = entries.map(([status, count]) => `
+            <li data-status="${esc(status)}">
+                <span class="status-dot" aria-hidden="true"></span>
+                ${esc(statusLabel(status))}
+                <span class="legend-count">${formatNumber(count)}</span>
+            </li>`).join('');
+    }
+
+    function renderHeatmap(list) {
+        const counts = new Map(Object.keys(STATUS_LABELS).map(key => [key, 0]));
+        const cells = sessionCells.children;
+        const focused = sessionCells.contains(document.activeElement);
+        sessionGrid.dataset.density = list.length > 240 ? 'dense' : list.length > 60 ? 'compact' : 'regular';
+        for (let i = 0; i < list.length; i++) {
+            const session = list[i];
+            const { key, label } = statusInfo(session);
+            counts.set(key, (counts.get(key) || 0) + 1);
+            const selected = session.id === state.selectedId;
+            const playback = session.audioOnly ? audioSummary(session) : `${sessionQuality(session)} · ${audioSummary(session)}`;
+            const tip = `Session #${session.id} · ${label} · ${playback}`;
+            let cell = cells[i];
+            // Preserve focus and pointer targets across snapshots and individual status updates.
+            if (!cell || cell.dataset.sessionId !== String(session.id)) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'session-cell';
+                button.dataset.sessionId = session.id;
+                button.setAttribute('role', 'radio');
+                button.setAttribute('aria-controls', 'detail-pane');
+                if (cell) cell.replaceWith(button);
+                else sessionCells.append(button);
+                cell = button;
+            }
+            if (cell.dataset.status !== key) cell.dataset.status = key;
+            if (cell.dataset.tip !== tip) {
+                cell.dataset.tip = tip;
+                cell.setAttribute('aria-label', tip);
+                if (state.tooltipTarget === cell) showTooltip(cell);
+            }
+            if (cell.getAttribute('aria-checked') !== String(selected)) {
+                cell.setAttribute('aria-checked', String(selected));
+                cell.tabIndex = selected ? 0 : -1;
+            }
+        }
+        while (cells.length > list.length) sessionCells.lastElementChild.remove();
+        if (focused && !sessionCells.contains(document.activeElement)) {
+            (sessionCells.querySelector('[aria-checked="true"]') || $('#open-add')).focus();
+        }
+        if (state.tooltipTarget && !state.tooltipTarget.isConnected) hideTooltip();
+
+        renderLegend(counts);
     }
 
     function renderSessions() {
-        const snap = state.snapshot;
-        if (!snap) return;
+        if (!state.snapshot) return;
         const list = sessionList();
-        const rows = $('#session-rows');
-        const empty = $('#sessions-empty');
-        const tableWrap = $('#session-table-wrap');
-        $('#session-count').textContent = String(list.length);
-        $('#sessions-note').textContent = list.length
-            ? `${countSessions().playing} playing`
-            : '';
-        if (!list.length) {
-            rows.innerHTML = '';
-            tableWrap.hidden = true;
-            empty.hidden = false;
-            return;
-        }
-        tableWrap.hidden = false;
-        empty.hidden = true;
-        rows.innerHTML = list.map((session) => {
-            const info = statusInfo(session);
-            const video = session.video || {};
-            const watched = video.time != null ? formatTime(video.time) : '–';
-            const frames = video.frames != null ? formatNumber(video.frames) : '–';
-            const quality = session.audioOnly && session.quality === 'auto' ? 'Audio-only' : qualityLabel(session.quality || session.desiredQuality || 'auto');
-            const selected = session.id === state.selectedId;
-            const reason = session.recovering ? 'Restoring automatically…' : (session.reason || '');
-            return `
-                <div class="session-row${selected ? ' selected' : ''}" role="row" tabindex="0" data-session-id="${session.id}" aria-selected="${selected ? 'true' : 'false'}">
-                    <span class="cell cell-id" role="cell">#${session.id}</span>
-                    <span class="cell cell-status" role="cell"><span class="status" data-status="${esc(info.key)}"><span class="status-dot" aria-hidden="true"></span>${esc(info.label)}</span></span>
-                    <span class="cell cell-quality" role="cell">${esc(quality)}</span>
-                    <span class="cell cell-audio" role="cell">${esc(audioSummary(session))}</span>
-                    <span class="cell cell-watched prices" role="cell">${esc(watched)}</span>
-                    <span class="cell cell-frames prices" role="cell">${esc(frames)}</span>
-                    <span class="cell cell-proxy" role="cell">${esc(proxySummary(session))}</span>
-                    <span class="cell cell-state" role="cell">${esc(reason)}</span>
-                </div>`;
-        }).join('');
-        requestAnimationFrame(updateHighlight);
-        updateConfirmState();
+        renderHeatmap(list);
+        $('#session-count').textContent = formatNumber(list.length);
     }
 
-    function updateHighlight() {
-        const highlight = $('#row-highlight');
-        const rows = $('#session-rows');
-        const row = $(`.session-row[data-session-id="${state.selectedId}"]`);
-        if (!highlight || !rows || !row) {
-            if (highlight) highlight.style.opacity = '0';
-            return;
+    function selectSession(target) {
+        const rawId = target.dataset.sessionId;
+        const id = state.sessions.has(rawId) ? rawId : Number(rawId);
+        if (!state.sessions.has(id) || state.selectedId === id) return;
+        const current = sessionCells.querySelector('[aria-checked="true"]');
+        if (current) {
+            current.setAttribute('aria-checked', 'false');
+            current.tabIndex = -1;
         }
-        highlight.style.opacity = '1';
-        highlight.style.height = `${row.offsetHeight}px`;
-        highlight.style.transform = `translateY(${rows.offsetTop + row.offsetTop}px)`;
-    }
-
-    function selectSession(id, { focusRow = false } = {}) {
-        if (state.selectedId === id) return;
         state.selectedId = id;
-        for (const row of $$('.session-row')) {
-            const selected = Number(row.dataset.sessionId) === id;
-            row.classList.toggle('selected', selected);
-            row.setAttribute('aria-selected', selected ? 'true' : 'false');
-            if (selected && focusRow) row.focus();
-        }
-        updateHighlight();
-        renderDetail();
+        target.setAttribute('aria-checked', 'true');
+        target.tabIndex = 0;
+        renderDetail(true);
     }
 
-    function bindSessionListEvents() {
-        const rows = $('#session-rows');
-        rows.addEventListener('click', (event) => {
-            const row = event.target.closest('.session-row');
-            if (row) selectSession(Number(row.dataset.sessionId));
-        });
-        rows.addEventListener('keydown', (event) => {
-            const row = event.target.closest('.session-row');
-            if (!row) return;
-            if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                selectSession(Number(row.dataset.sessionId), { focusRow: true });
-            } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                event.preventDefault();
-                const list = sessionList();
-                const index = list.findIndex((session) => session.id === Number(row.dataset.sessionId));
-                const next = list[Math.max(0, Math.min(list.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))];
-                if (next) selectSession(next.id, { focusRow: true });
+    function bindHeatmapEvents() {
+        sessionGrid.addEventListener('focusin', (event) => {
+            if (event.target.matches(':focus-visible')) {
+                event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
             }
+        });
+        sessionCells.addEventListener('click', (event) => {
+            const target = event.target.closest('[data-session-id]');
+            if (target) selectSession(target);
+        });
+        sessionCells.addEventListener('keydown', (event) => {
+            const target = event.target.closest('[data-session-id]');
+            if (!target) return;
+            const index = Array.prototype.indexOf.call(sessionCells.children, target);
+            const columns = getComputedStyle(sessionGrid).gridTemplateColumns.split(' ').length;
+            const last = state.sessions.size - 1;
+            let next;
+            switch (event.key) {
+                case 'Home': next = 0; break;
+                case 'End': next = last; break;
+                case 'ArrowUp': next = index < columns ? index : index - columns; break;
+                case 'ArrowDown': next = index + columns > last ? index : index + columns; break;
+                case 'ArrowLeft': next = Math.max(0, index - 1); break;
+                case 'ArrowRight': next = Math.min(last, index + 1); break;
+                default: return;
+            }
+            event.preventDefault();
+            const cell = sessionCells.children[next];
+            cell.focus();
+            selectSession(cell);
         });
     }
 
@@ -668,183 +714,236 @@
         const body = $('#detail-body');
         if (!pane || !body) return;
         const session = selectedSession();
+        const status = $('#detail-status');
+        const actions = $('#detail-actions');
+        const actionsFocused = actions.contains(document.activeElement);
+        if (state.confirmRemove && state.confirmRemove.id !== session?.id) cancelRemove();
+        actions.hidden = !session;
+        const active = body.contains(document.activeElement) ? document.activeElement : null;
+        status.hidden = !session;
         if (!session) {
+            state.renderedDetailKey = null;
             pane.textContent = 'Session';
+            delete body.dataset.controls;
             body.innerHTML = '<p class="pane-placeholder">Select a session to change its quality, audio, or proxy.</p>';
+            if (active || actionsFocused) $('#open-add').focus();
             return;
         }
         if (!force && detailIsEditing()) return;
+        const detailKey = `${session.id}|${JSON.stringify(session)}`;
+        if (!force && detailKey === state.renderedDetailKey) return;
+        state.renderedDetailKey = detailKey;
         pane.textContent = `Session #${session.id}`;
         const info = statusInfo(session);
+        status.dataset.status = info.key;
+        $('#detail-status-label').textContent = info.label;
         const video = session.video || {};
         const quality = session.quality || session.desiredQuality || 'auto';
         const proxyValue = session.proxy || '';
+        const proxy = proxyDetails(session);
+        const address = proxy.href
+            ? `<a class="proxy-site" href="${esc(proxy.href)}" target="_blank" rel="noopener noreferrer" tabindex="0">${esc(proxy.value)}</a>`
+            : esc(proxy.value);
         const choices = (state.snapshot?.qualityChoices || QUALITY_ORDER).filter((value) => QUALITY_ORDER.includes(value));
-        const checkedMuted = session.muted ? 'true' : 'false';
-        const checkedAudio = session.audioOnly ? 'true' : 'false';
-        const confirming = state.confirmRemove && state.confirmRemove.id === session.id;
-        body.innerHTML = `
-            <div class="detail-summary">
-                <div class="detail-summary-line">
-                    <span class="status" data-status="${esc(info.key)}"><span class="status-dot" aria-hidden="true"></span>${esc(info.label)}</span>
-                    <span> · ${esc(session.channel || state.snapshot?.channel || '')}</span>
-                </div>
-                <p class="detail-reason">${esc(session.recovering ? 'Restoring automatically…' : (session.reason || 'Waiting for the next check.'))}</p>
-            </div>
-
-            <div class="control-group">
-                <div class="control-head"><span class="field-label">Video quality</span></div>
-                <div class="pills" role="group" aria-label="Video quality">
-                    ${choices.map((value) => `<button class="pill" type="button" data-action="quality" data-quality="${esc(value)}" aria-pressed="${value === (session.audioOnly ? null : quality) ? 'true' : 'false'}">${esc(qualityLabel(value))}</button>`).join('')}
-                </div>
-                <p class="field-hint">Checked after switching. If the stream doesn’t offer it or playback stalls, it goes back to Auto.</p>
-            </div>
-
-            <div class="control-group">
-                <div class="switch-row">
-                    <div class="switch-copy">
-                        <div class="switch-title">Mute this tab</div>
-                        <div class="switch-desc">Only changes sound. Playback and counting stay the same.</div>
+        // Keep controls mounted while live status and save responses update the facts.
+        const controlsKey = JSON.stringify([session.id, choices]);
+        if (body.dataset.controls !== controlsKey) {
+            body.dataset.controls = controlsKey;
+            body.innerHTML = `
+                <div class="detail-overview"></div>
+                <div class="control-group">
+                    <div class="control-head"><span class="field-label">Video quality</span></div>
+                    <div class="pills" role="group" aria-label="Video quality">
+                        ${choices.map((value) => `<button class="pill" type="button" data-action="quality" data-quality="${esc(value)}">${esc(qualityLabel(value))}</button>`).join('')}
                     </div>
-                    <button class="switch" type="button" role="switch" aria-checked="${checkedMuted}" aria-label="Mute this tab" data-action="toggle-muted"></button>
                 </div>
-                <div class="switch-row">
-                    <div class="switch-copy">
-                        <div class="switch-title">Audio-only mode</div>
-                        <div class="switch-desc">Lowest quality plus muted. Video keeps playing so Twitch still counts it.</div>
+
+                <div class="control-group">
+                    <div class="switch-row">
+                        <span class="switch-title">Mute this tab</span>
+                        <button class="switch" type="button" role="switch" aria-label="Mute this tab" data-action="toggle-muted"></button>
                     </div>
-                    <button class="switch" type="button" role="switch" aria-checked="${checkedAudio}" aria-label="Audio-only mode" data-action="toggle-audio-only"></button>
+                    <div class="switch-row">
+                        <span class="switch-title">Audio-only mode</span>
+                        <button class="switch" type="button" role="switch" aria-label="Audio-only mode" data-action="toggle-audio-only"></button>
+                    </div>
                 </div>
-            </div>
 
-            <div class="control-group">
-                <label class="field-label" for="session-proxy-input">Proxy for this session</label>
-                <div class="proxy-row">
-                    <input class="field prices" id="session-proxy-input" type="text" value="${esc(proxyValue)}" placeholder="Direct connection" autocomplete="off" spellcheck="false" data-action="proxy-input">
-                </div>
-                <p class="field-hint">http:// or socks5://host:port. Leave empty for direct. Saves on Enter or when you leave the field; changing it reopens this session.</p>
-            </div>
-
-            <div class="detail-actions">
-                <button class="btn soft sm" type="button" data-action="reload">
-                    <span class="btn-spinner" aria-hidden="true"></span>
-                    <svg class="btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"></path><path d="M20 4v7h-7"></path></svg>
-                    <span class="btn-label">Reload</span>
-                </button>
-                <button class="btn danger sm${confirming ? ' confirming' : ''}" type="button" data-action="remove">
-                    <span class="btn-label">${confirming ? 'Confirm remove' : 'Remove'}</span>
-                </button>
-            </div>
-
+                <div class="control-group">
+                    <label class="field-label" for="session-proxy-input">Proxy for this session</label>
+                    <div class="proxy-row">
+                        <input class="field prices" id="session-proxy-input" type="text" placeholder="HTTP or SOCKS5 address" autocomplete="off" spellcheck="false" data-action="proxy-input">
+                    </div>
+                    <p class="field-hint">Saving reopens this tab. Blank means direct.</p>
+                </div>`;
+        }
+        $('.detail-overview', body).innerHTML = `
+            <p class="detail-reason">${esc(session.recovering ? 'Restoring automatically…' : (session.reason || 'Waiting for the next check.'))}</p>
             <div class="detail-facts">
                 <div><div class="fact-label">Watched</div><div class="fact-value">${esc(video.time != null ? formatTime(video.time) : '–')}</div></div>
+                <div><div class="fact-label">Last check</div><div class="fact-value" data-age-source="checkedAt" data-age-value="${esc(session.checkedAt || '')}">${esc(session.checkedAt ? formatAge(session.checkedAt) : '–')}</div></div>
                 <div><div class="fact-label">Resolution</div><div class="fact-value">${esc(video.width ? `${video.width}×${video.height}` : '–')}</div></div>
                 <div><div class="fact-label">Decoded frames</div><div class="fact-value">${esc(video.frames != null ? formatNumber(video.frames) : '–')}</div></div>
-                <div><div class="fact-label">Last check</div><div class="fact-value" data-age-source="checkedAt" data-age-value="${esc(session.checkedAt || '')}">${esc(session.checkedAt ? formatAge(session.checkedAt) : '–')}</div></div>
-                <div><div class="fact-label">Proxy</div><div class="fact-value">${esc(proxySummary(session))}</div></div>
-                <div><div class="fact-label">Site</div><div class="fact-value">${esc(hostOf(session.proxySite) || '–')}</div></div>
+                <div><div class="fact-label">Proxy</div><div class="fact-value">${esc(proxy.type)}</div></div>
+                ${proxy.label ? `<div><div class="fact-label">${esc(proxy.label)}</div><div class="fact-value">${address}</div></div>` : ''}
             </div>`;
+        for (const pill of $$('[data-quality]', body)) {
+            pill.setAttribute('aria-pressed', String(!session.audioOnly && pill.dataset.quality === quality));
+        }
+        for (const sw of $$('.switch:not([aria-busy])', body)) {
+            const checked = sw.dataset.action === 'toggle-muted' ? session.muted : session.audioOnly;
+            sw.setAttribute('aria-checked', String(!!checked));
+        }
+        const input = $('#session-proxy-input', body);
+        if (input !== active && !input.hasAttribute('aria-busy')) input.value = proxyValue;
+        if (active && !active.isConnected && active.matches(':is(a, button)')) {
+            const selector = active.matches('a') ? '.proxy-site'
+                : active.dataset.quality ? `[data-quality="${active.dataset.quality}"]`
+                : `[data-action="${active.dataset.action}"]`;
+            ($(selector, body) || sessionCells.querySelector('[aria-checked="true"]'))?.focus({ preventScroll: true });
+        }
         bindTooltip(body);
     }
 
-    function setDetailControlsDisabled(disabled) {
-        for (const button of $$('#detail-body button, #detail-body input')) {
-            if (disabled) button.setAttribute('data-pending-disabled', '1');
-            else button.removeAttribute('data-pending-disabled');
-        }
+    function updateRemoveButton() {
+        const button = $('#detail-actions [data-action="remove"]');
+        const label = state.confirmRemove ? 'Confirm removal' : 'Remove session';
+        button.classList.toggle('confirming', !!state.confirmRemove);
+        button.dataset.tip = label;
+        button.setAttribute('aria-label', label);
+        if (state.tooltipTarget === button) showTooltip(button);
     }
 
-    async function patchSession(id, patch, { control = null, saved = 'detail-saved' } = {}) {
+    function cancelRemove() {
+        if (!state.confirmRemove) return;
+        clearTimeout(state.confirmRemove.timer);
+        state.confirmRemove = null;
+        updateRemoveButton();
+    }
+
+    async function patchSession(id, patch, { control = null } = {}) {
         try {
             const result = await api(`/api/sessions/${id}`, { method: 'PATCH', body: patch });
             if (result.session) updateSnapshotSession(result.session);
-            showSaved(saved);
+            showSaved();
             renderSessions();
             renderDetail(true);
             return result;
         } catch (err) {
             if (control) shake(control);
-            errorToast('That session change didn’t go through', err.message || 'Try it again in a moment.', () => patchSession(id, patch, { control, saved }));
+            errorToast('That session change didn’t go through', err.message || 'Try it again in a moment.', () => patchSession(id, patch, { control }));
             renderDetail(true);
             return null;
         }
     }
 
+    // Session controls all touch the same browser tab, so serialize them in the
+    // order the user triggered them (for example: proxy blur, then a quality click).
+    let sessionActionChain = Promise.resolve();
+
+    function enqueueSessionAction(fn) {
+        const run = sessionActionChain.then(fn, fn);
+        sessionActionChain = run.catch(() => {});
+        return run;
+    }
+
     function bindDetailEvents() {
         const body = $('#detail-body');
-        body.addEventListener('click', async (event) => {
+        $('#detail-pane').addEventListener('click', (event) => {
             const actionEl = event.target.closest('[data-action]');
-            if (!actionEl) return;
+            if (!actionEl || actionEl.hasAttribute('aria-busy')) return;
             const session = selectedSession();
             if (!session) return;
             const action = actionEl.dataset.action;
+            const sessionId = session.id;
             if (action === 'quality') {
+                if (actionEl.classList.contains('pending')) return;
                 const quality = actionEl.dataset.quality;
                 actionEl.classList.add('pending');
-                const result = await patchSession(session.id, { quality }, { control: actionEl });
-                if (!result) actionEl.classList.remove('pending');
-            } else if (action === 'toggle-muted') {
-                actionEl.classList.add('pending');
-                const result = await patchSession(session.id, { muted: !session.muted }, { control: actionEl });
-                if (!result) actionEl.classList.remove('pending');
-            } else if (action === 'toggle-audio-only') {
-                actionEl.classList.add('pending');
-                const result = await patchSession(session.id, { audioOnly: !session.audioOnly }, { control: actionEl });
-                if (!result) actionEl.classList.remove('pending');
-            } else if (action === 'reload') {
-                if (actionEl.classList.contains('loading')) return;
-                actionEl.classList.add('loading');
-                const label = $('.btn-label', actionEl);
-                const old = label.textContent;
-                label.textContent = 'Reloading';
-                try {
-                    const result = await api(`/api/sessions/${session.id}/reload`, { method: 'POST' });
-                    if (result.status) {
-                        session.status = result.status;
-                        session.reason = result.reason || session.reason;
-                        updateSnapshotSession({ ...session });
+                actionEl.setAttribute('aria-busy', 'true');
+                enqueueSessionAction(async () => {
+                    await patchSession(sessionId, { quality }, { control: actionEl });
+                    actionEl.classList.remove('pending');
+                    actionEl.removeAttribute('aria-busy');
+                });
+            } else if (action === 'toggle-muted' || action === 'toggle-audio-only') {
+                const key = action === 'toggle-muted' ? 'muted' : 'audioOnly';
+                const next = actionEl.getAttribute('aria-checked') !== 'true';
+                actionEl.setAttribute('aria-checked', String(next));
+                actionEl.setAttribute('aria-busy', 'true');
+                enqueueSessionAction(async () => {
+                    const result = await patchSession(sessionId, { [key]: next }, { control: actionEl });
+                    actionEl.removeAttribute('aria-busy');
+                    if (!result || result.session) {
+                        actionEl.setAttribute('aria-checked', String(!!state.sessions.get(sessionId)?.[key]));
                     }
-                    if (result.ok) showToast({ title: `Session #${session.id} is playing again`, kind: 'info' });
-                    else errorToast('That session didn’t start playing', result.reason || 'Check the state line, then try reloading again.', () => {});
-                } catch (err) {
-                    shake(actionEl);
-                    errorToast('Reload didn’t go through', err.message || 'Try it again in a moment.');
-                } finally {
-                    actionEl.classList.remove('loading');
-                    label.textContent = old;
-                    renderSessions();
-                    renderDetail(true);
-                }
-            } else if (action === 'remove') {
-                const confirming = state.confirmRemove && state.confirmRemove.id === session.id;
-                if (!confirming) {
-                    if (state.confirmRemove?.timer) clearTimeout(state.confirmRemove.timer);
-                    const timer = setTimeout(() => {
-                        state.confirmRemove = null;
+                });
+            } else if (action === 'reload') {
+                cancelRemove();
+                actionEl.setAttribute('aria-busy', 'true');
+                enqueueSessionAction(async () => {
+                    try {
+                        const result = await api(`/api/sessions/${sessionId}/reload`, { method: 'POST' });
+                        if (result.status) {
+                            const current = state.sessions.get(sessionId);
+                            if (current) {
+                                current.status = result.status;
+                                current.reason = result.reason || current.reason;
+                                updateSnapshotSession({ ...current });
+                            }
+                        }
+                        if (result.ok) showToast({ title: `Session #${sessionId} is playing again`, kind: 'info' });
+                        else errorToast('That session didn’t start playing', result.reason || 'Check the state line, then try reloading again.');
+                    } catch (err) {
+                        const data = err.data;
+                        if (data && data.status) {
+                            const current = state.sessions.get(sessionId);
+                            if (current) {
+                                current.status = data.status;
+                                current.reason = data.reason || current.reason;
+                                updateSnapshotSession({ ...current });
+                            }
+                            errorToast('That session didn’t start playing', data.reason || 'Check the state line, then try reloading again.');
+                        } else {
+                            shake(actionEl);
+                            errorToast('Reload didn’t go through', err.message || 'Try it again in a moment.');
+                        }
+                    } finally {
+                        actionEl.removeAttribute('aria-busy');
+                        renderSessions();
                         renderDetail(true);
-                    }, 8000);
-                    state.confirmRemove = { id: session.id, timer };
-                    renderDetail(true);
+                    }
+                });
+            } else if (action === 'remove') {
+                if (state.confirmRemove?.id !== sessionId) {
+                    cancelRemove();
+                    state.confirmRemove = { id: sessionId, timer: setTimeout(cancelRemove, 8000) };
+                    updateRemoveButton();
+                    showTooltip(actionEl);
                     return;
                 }
-                clearTimeout(state.confirmRemove.timer);
-                state.confirmRemove = null;
-                try {
-                    await api(`/api/sessions/${session.id}`, { method: 'DELETE' });
-                    removeSnapshotSession(session.id);
-                    state.snapshot.sessions = sessionList();
-                    renderSessions();
-                    renderDetail(true);
-                    updateLimitsUI();
-                } catch (err) {
-                    shake(actionEl);
-                    errorToast('That session wasn’t removed', err.message || 'Try it again in a moment.');
-                    renderDetail(true);
-                }
+                hideTooltip();
+                cancelRemove();
+                actionEl.setAttribute('aria-busy', 'true');
+                enqueueSessionAction(async () => {
+                    try {
+                        await api(`/api/sessions/${sessionId}`, { method: 'DELETE' });
+                        removeSnapshotSession(sessionId);
+                        if (state.snapshot) state.snapshot.sessions = sessionList();
+                        renderSessions();
+                        renderDetail(true);
+                    } catch (err) {
+                        shake(actionEl);
+                        errorToast('That session wasn’t removed', err.message || 'Try it again in a moment.');
+                        renderDetail(true);
+                    } finally {
+                        actionEl.removeAttribute('aria-busy');
+                    }
+                });
             }
         });
 
-        body.addEventListener('keydown', async (event) => {
+        body.addEventListener('keydown', (event) => {
             const input = event.target.closest('[data-action="proxy-input"]');
             if (!input) return;
             const session = selectedSession();
@@ -858,7 +957,7 @@
             }
         });
 
-        body.addEventListener('focusout', async (event) => {
+        body.addEventListener('focusout', (event) => {
             const input = event.target.closest('[data-action="proxy-input"]');
             if (!input) return;
             const session = selectedSession();
@@ -866,267 +965,171 @@
             const next = input.value.trim();
             const current = session.proxy || '';
             if (next === current) return;
+            if (input.classList.contains('pending')) return;
+            const sessionId = session.id;
             input.classList.add('pending');
-            const result = await patchSession(session.id, { proxy: next || null }, { control: input });
-            if (!result) input.value = current;
-            input.classList.remove('pending');
-        });
-    }
-
-    function updateConfirmState() {
-        // The confirm button text is rendered with the detail pane; rows reuse nothing here.
-    }
-
-    /* Limits pane */
-
-    const memorySlider = $('#limit-memory');
-    const memoryValue = $('#limit-memory-value');
-    const maxSessionsInput = $('#limit-sessions');
-    const maxSessionsValue = $('#limit-sessions-value');
-
-    function setSliderFill(slider) {
-        const min = Number(slider.min);
-        const max = Number(slider.max);
-        const value = Number(slider.value);
-        const percent = max > min ? ((value - min) / (max - min)) * 100 : 0;
-        slider.style.setProperty('--fill', `${percent}%`);
-    }
-
-    function updateLimitsUI() {
-        const snap = state.snapshot;
-        if (!snap) return;
-        const resources = snap.resources || {};
-        const limits = snap.config.limits || {};
-        const memoryLimit = Number.isFinite(Number(limits.memoryLimitMB)) ? Number(limits.memoryLimitMB) : 4096;
-        if (document.activeElement !== memorySlider) {
-            memorySlider.value = String(Math.max(512, Math.min(32768, memoryLimit)));
-        }
-        setSliderFill(memorySlider);
-        memoryValue.textContent = formatMB(memoryLimit);
-        if (document.activeElement !== maxSessionsInput) {
-            maxSessionsInput.value = String(limits.maxSessions ?? 0);
-        }
-        maxSessionsValue.textContent = Number(limits.maxSessions) === 0 ? 'No limit' : String(limits.maxSessions ?? 0);
-        const estimated = Number(resources.estimatedAppMB) || 0;
-        const ratio = memoryLimit > 0 ? estimated / memoryLimit : 0;
-        const fill = $('#resource-meter-fill');
-        fill.style.width = `${Math.max(0, Math.min(100, ratio * 100))}%`;
-        fill.classList.toggle('over', ratio > 1);
-        $('#resource-memory').textContent = `${formatMB(estimated)} / ${formatMB(memoryLimit)}`;
-        const browsers = Number(resources.browsers) || 0;
-        const sessions = Number(resources.sessions) || 0;
-        const maxText = Number(limits.maxSessions) === 0 ? 'no session limit' : `${sessions} of ${limits.maxSessions} sessions`;
-        const sys = Number.isFinite(Number(resources.systemFreeMB))
-            ? `${formatMB(resources.systemFreeMB)} free of ${formatMB(resources.systemTotalMB)} on this machine`
-            : '';
-        const cpu = Number.isFinite(Number(resources.cpuPercent)) ? `CPU ${resources.cpuPercent}%.` : '';
-        $('#resource-facts').textContent = `Using about ${formatMB(estimated)} of ${formatMB(memoryLimit)}. ${maxText}, ${browsers} Chrome ${browsers === 1 ? 'instance' : 'instances'}. ${cpu} ${sys}.`.replace(/\s+/g, ' ').trim();
-        // Background meter for the browser UI never uses status colors for data; over-limit text is honest.
-        $('#limit-memory-note').textContent = ratio > 1
-            ? 'The estimate is over the limit. New sessions are blocked until it drops or you raise the limit.'
-            : 'New sessions stop when the estimated app memory would pass this.';
-    }
-
-    async function saveConfigPatch(patch, { control = null, saved = 'limits-saved', onSuccess = null } = {}) {
-        try {
-            const result = await api('/api/config', { method: 'PATCH', body: patch });
-            state.snapshot.config = result.config;
-            state.lastConfigSaveAt = Date.now();
-            setLocalConfig(patch);
-            showSaved(saved);
-            updateLimitsUI();
-            if (onSuccess) onSuccess(result.config);
-            return result.config;
-        } catch (err) {
-            if (control) shake(control);
-            errorToast('That setting wasn’t saved', err.message || 'Try it again in a moment.', () => saveConfigPatch(patch, { control, saved, onSuccess }));
-            updateLimitsUI();
-            return null;
-        }
-    }
-
-    function bindLimitsEvents() {
-        memorySlider.addEventListener('input', () => {
-            memoryValue.textContent = formatMB(Number(memorySlider.value));
-            setSliderFill(memorySlider);
-        });
-        memorySlider.addEventListener('change', async () => {
-            const value = Number(memorySlider.value);
-            await saveConfigPatch({ limits: { memoryLimitMB: value } }, { control: memorySlider, saved: 'limits-saved' });
-        });
-
-        const setMax = async (value) => {
-            if (!Number.isFinite(value) || value < 0) {
-                shake(maxSessionsInput);
-                errorToast('That session limit wasn’t saved', 'Enter zero or a positive whole number.');
-                maxSessionsInput.value = String(configValue('limits.maxSessions') ?? 0);
-                return;
-            }
-            const rounded = Math.floor(value);
-            maxSessionsInput.value = String(rounded);
-            maxSessionsValue.textContent = rounded === 0 ? 'No limit' : String(rounded);
-            await saveConfigPatch({ limits: { maxSessions: rounded } }, { control: maxSessionsInput, saved: 'limits-saved' });
-        };
-        maxSessionsInput.addEventListener('change', () => setMax(Number(maxSessionsInput.value)));
-        maxSessionsInput.addEventListener('keydown', (event) => {
-            if (event.key === 'Enter') { event.preventDefault(); maxSessionsInput.blur(); }
-            if (event.key === 'Escape') { maxSessionsInput.value = String(configValue('limits.maxSessions') ?? 0); maxSessionsInput.blur(); }
-        });
-        $('#limit-sessions-minus').addEventListener('click', () => setMax(Math.max(0, (Number(maxSessionsInput.value) || 0) - 1)));
-        $('#limit-sessions-plus').addEventListener('click', () => setMax((Number(maxSessionsInput.value) || 0) + 1));
-    }
-
-    /* Activity */
-
-    function renderActivity() {
-        const list = $('#activity-list');
-        if (!list || !state.snapshot) return;
-        const logs = (state.snapshot.logs || []).slice(-40);
-        if (!logs.length) {
-            list.innerHTML = '<li class="activity-item"><span class="activity-text">Nothing has happened yet.</span></li>';
-            return;
-        }
-        const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
-        list.innerHTML = logs.map((entry) => `
-            <li class="activity-item" data-level="${esc(entry.level || 'info')}">
-                <span class="activity-time">${esc(formatClock(entry.time))}</span>
-                <span class="activity-text">${esc(entry.message)}</span>
-            </li>`).join('');
-        if (nearBottom) list.scrollTop = list.scrollHeight;
-    }
-
-    /* Adding sessions */
-
-    const addBackdrop = $('#add-dialog-backdrop');
-    const addDialog = $('#add-dialog');
-
-    function updateAddNote() {
-        const snap = state.snapshot;
-        if (!snap) return;
-        const limits = snap.config.limits || {};
-        const count = Math.max(1, Math.floor(Number($('#add-count').value) || 1));
-        const per = Number(limits.sessionMemoryMB) || 320;
-        const both = Number(limits.browserMemoryMB) || 180;
-        const estimated = (Number(snap.resources?.estimatedAppMB) || 0) + count * per;
-        const limitText = Number.isFinite(Number(limits.maxSessions)) && Number(limits.maxSessions) > 0
-            ? `Up to ${limits.maxSessions} sessions are allowed.` : 'No session limit is set.';
-        $('#add-dialog-note').textContent = `Each session opens its own tab after the proxy step. ${limitText} Estimated memory after adding: about ${formatMB(estimated)} of ${formatMB(limits.memoryLimitMB || 4096)}.`;
-    }
-
-    function openAddDialog() {
-        if (!state.snapshot) return;
-        state.addOpener = document.activeElement;
-        $('#add-channel').value = state.snapshot.config.channel || '';
-        $('#add-count').value = '1';
-        updateAddNote();
-        addBackdrop.hidden = false;
-        addBackdrop.classList.remove('closing');
-        requestAnimationFrame(() => {
-            addDialog.focus();
-            const target = $('#add-channel').value ? $('#add-count') : $('#add-channel');
-            target.focus();
-            target.select?.();
-        });
-    }
-
-    function closeAddDialog() {
-        if (addBackdrop.hidden) return;
-        addBackdrop.classList.add('closing');
-        setTimeout(() => {
-            addBackdrop.hidden = true;
-            addBackdrop.classList.remove('closing');
-            state.addOpener?.focus?.();
-        }, 140);
-    }
-
-    async function submitAddSessions() {
-        const channelInput = $('#add-channel');
-        const countInput = $('#add-count');
-        const channel = channelInput.value.trim().replace(/^https?:\/\/(www\.)?twitch\.tv\//i, '').replace(/^\/+|\/+$/g, '');
-        const count = Math.floor(Number(countInput.value));
-        if (!channel) {
-            shake(channelInput);
-            showToast({ title: 'Channel name is missing', text: 'Enter the Twitch channel to watch, then try again.', kind: 'error' });
-            channelInput.focus();
-            return;
-        }
-        if (!Number.isFinite(count) || count < 1) {
-            shake(countInput);
-            showToast({ title: 'Session count isn’t valid', text: 'Enter a whole number of one or more.', kind: 'error' });
-            countInput.focus();
-            return;
-        }
-        if (channel !== (state.snapshot.config.channel || '')) {
-            try { await api('/api/config', { method: 'PATCH', body: { channel } }); state.snapshot.config.channel = channel; } catch (err) {
-                shake(channelInput);
-                errorToast('That channel wasn’t saved', err.message || 'Try it again in a moment.');
-                return;
-            }
-        }
-        closeAddDialog();
-        showToast({ title: `Opening ${count} ${count === 1 ? 'session' : 'sessions'}…`, text: 'Each one runs the proxy step, then starts real Twitch playback.', key: 'add-pending' });
-        api('/api/sessions', { method: 'POST', body: { count, channel } }).then((result) => {
-            const added = result.added?.length || 0;
-            showToast({ title: `Added ${added} ${added === 1 ? 'session' : 'sessions'}`, text: 'They will show as playing once playback advances.', key: 'add-result' });
-        }).catch((err) => {
-            const detail = err.data?.errors?.join(' ') || err.message || 'Try it again in a moment.';
-            errorToast('Those sessions didn’t start', detail, () => {
-                api('/api/sessions', { method: 'POST', body: { count, channel } }).then(() => showToast({ title: 'Sessions started', key: 'add-result' })).catch((retryErr) => errorToast('Those sessions didn’t start', retryErr.message));
+            input.setAttribute('aria-busy', 'true');
+            enqueueSessionAction(async () => {
+                const result = await patchSession(sessionId, { proxy: next || null }, { control: input });
+                input.classList.remove('pending');
+                input.removeAttribute('aria-busy');
+                if (!result && input.isConnected) input.value = current;
             });
         });
     }
 
-    function bindAddDialog() {
-        for (const trigger of [$('#open-add'), $('#empty-add')]) trigger?.addEventListener('click', openAddDialog);
-        $('#add-dialog-close').addEventListener('click', closeAddDialog);
-        $('#add-cancel').addEventListener('click', closeAddDialog);
-        addBackdrop.addEventListener('mousedown', (event) => { if (event.target === addBackdrop) closeAddDialog(); });
-        $('#add-count-minus').addEventListener('click', () => {
-            const input = $('#add-count');
-            input.value = String(Math.max(1, (Math.floor(Number(input.value)) || 1) - 1));
-            updateAddNote();
-        });
-        $('#add-count-plus').addEventListener('click', () => {
-            const input = $('#add-count');
-            input.value = String(Math.min(1000, (Math.floor(Number(input.value)) || 1) + 1));
-            updateAddNote();
-        });
-        $('#add-count').addEventListener('input', updateAddNote);
-        $('#add-form').addEventListener('submit', (event) => {
-            event.preventDefault();
-            submitAddSessions();
-        });
+    /* Header resource summary */
+
+    function renderResources() {
+        const snap = state.snapshot;
+        if (!snap) return;
+        const summary = $('#open-limits');
+        const resources = snap.resources || {};
+        const limit = Number(snap.config.limits?.memoryLimitMB) || 4096;
+        const used = Number(resources.estimatedAppMB);
+        const ratio = Number.isFinite(used) ? used / limit : 0;
+        const memory = `${formatMB(used)} / ${formatMB(limit)}`;
+        $('#resource-memory').textContent = memory;
+        $('#resource-meter-fill').style.width = `${Math.max(0, Math.min(100, ratio * 100))}%`;
+        summary.classList.toggle('over', ratio > 1);
+
+        const cpu = resources.cpuPercent != null && Number.isFinite(Number(resources.cpuPercent))
+            ? `${Math.round(Number(resources.cpuPercent))}%` : '';
+        $('#cpu-reading').hidden = !cpu;
+        $('#resource-cpu').textContent = cpu;
+        const browsers = Number(resources.browsers);
+        const facts = [
+            ratio > 1 ? 'Memory limit exceeded' : 'Estimated app memory',
+            memory,
+            cpu && `CPU ${cpu}`,
+            Number.isFinite(browsers) && `${browsers} Chrome ${browsers === 1 ? 'instance' : 'instances'}`,
+            resources.systemFreeMB != null && resources.systemTotalMB != null &&
+                `${formatMB(resources.systemFreeMB)} free of ${formatMB(resources.systemTotalMB)}`,
+        ].filter(Boolean).join(' · ');
+        summary.dataset.tip = facts;
+        summary.setAttribute('aria-label', `Open memory limits. ${facts}`);
+        if (state.tooltipTarget === summary) showTooltip(summary);
     }
 
-    /* Help dialog */
+    let configWriteChain = Promise.resolve();
 
-    const helpBackdrop = $('#help-dialog-backdrop');
-    const helpDialog = $('#help-dialog');
-
-    function openHelpDialog() {
-        state.helpOpener = document.activeElement;
-        helpBackdrop.hidden = false;
-        helpBackdrop.classList.remove('closing');
-        requestAnimationFrame(() => {
-            helpDialog.focus();
-            $('#help-dialog-close').focus();
-        });
+    function writeConfig(patch) {
+        const run = async () => {
+            // Zero removes the legacy count limit. Memory and its enforcement policy still apply.
+            if ((patch.sessions != null || patch.limits) && Number(configValue('limits.maxSessions')) > 0) {
+                patch = { ...patch, limits: { ...patch.limits, maxSessions: 0 } };
+            }
+            const result = await api('/api/config', { method: 'PATCH', body: patch });
+            state.snapshot.config = result.config;
+            state.lastConfigSaveAt = Date.now();
+            if (state.view === 'settings') {
+                state.renderedSettingsConfig = JSON.stringify(result.config);
+                state.renderedSettingsTopic = state.topic;
+            }
+            renderResources();
+            return result.config;
+        };
+        const next = configWriteChain.then(run, run);
+        configWriteChain = next.catch(() => {});
+        return next;
     }
 
-    function closeHelpDialog() {
-        if (helpBackdrop.hidden) return;
-        helpBackdrop.classList.add('closing');
-        setTimeout(() => {
-            helpBackdrop.hidden = true;
-            helpBackdrop.classList.remove('closing');
-            state.helpOpener?.focus?.();
-        }, 140);
+    async function saveConfigPatch(patch, { control = null, onSuccess = null } = {}) {
+        try {
+            const config = await writeConfig(patch);
+            showSaved();
+            if (onSuccess) onSuccess(config);
+            return config;
+        } catch (err) {
+            if (control) shake(control);
+            errorToast('That setting wasn’t saved', err.message || 'Try it again in a moment.', () => saveConfigPatch(patch, { control, onSuccess }));
+            renderResources();
+            return null;
+        }
     }
 
-    function bindHelpDialog() {
-        $('#help-button').addEventListener('click', openHelpDialog);
-        $('#help-dialog-close').addEventListener('click', closeHelpDialog);
-        helpBackdrop.addEventListener('mousedown', (event) => { if (event.target === helpBackdrop) closeHelpDialog(); });
+    /* Activity */
+
+    function activityRow(entry) {
+        let message = String(entry.message ?? '');
+        let status = String(entry.status || entry.level || 'info').toLowerCase();
+        // Some log entries include the session status only in the message.
+        const match = /^(Session #?\d+) (?:is )?(\w+)(?::\s*|\.?$)/i.exec(message);
+        if (match && Object.hasOwn(STATUS_LABELS, match[2].toLowerCase())) {
+            status = match[2].toLowerCase();
+            const reason = message.slice(match[0].length);
+            message = reason ? `${match[1]} · ${reason}` : match[1];
+        } else if (/^Auto-restore failed\b/i.test(message)) {
+            status = 'failed';
+        } else if (/^Auto-restoring\b/i.test(message)) {
+            status = 'recovering';
+        } else if (/^Opening session\b/i.test(message)) {
+            status = 'opening';
+        }
+        const label = status === 'warn' ? 'Warning' : statusLabel(status);
+        return `<li class="activity-item" data-status="${esc(status)}">
+            <time class="activity-time">${esc(formatClock(entry.time))}</time>
+            <span class="activity-status">${esc(label)}</span>
+            <span class="activity-text">${esc(message)}</span>
+        </li>`;
+    }
+
+    const activityList = $('#activity-list');
+    const activityLimit = 40;
+    let activityRows = [];
+
+    function renderActivity() {
+        // The snapshot is chronological. Keep it intact for later stream updates.
+        const rows = (state.snapshot.logs || []).slice(-activityLimit).reverse().map(activityRow);
+        if (!rows.length) rows.push('<li class="activity-empty">Nothing has happened yet.</li>');
+        // Reuse the overlapping rows so a poll doesn't announce the whole log again.
+        const offset = rows.indexOf(activityRows[0]);
+        const overlap = offset < 0 ? 0 : Math.min(activityRows.length, rows.length - offset);
+        const keep = overlap && rows.slice(offset, offset + overlap).every((row, i) => row === activityRows[i])
+            ? overlap : 0;
+        const scrollTop = activityList.scrollTop;
+        while (activityList.childElementCount > keep) activityList.lastElementChild.remove();
+        const anchor = activityList.firstElementChild;
+        const top = anchor?.offsetTop;
+        const added = keep ? offset : rows.length;
+        if (added) activityList.insertAdjacentHTML('afterbegin', rows.slice(0, added).join(''));
+        if (keep && added + keep < rows.length) activityList.insertAdjacentHTML('beforeend', rows.slice(added + keep).join(''));
+        activityList.scrollTop = scrollTop && anchor ? scrollTop + anchor.offsetTop - top : 0;
+        activityRows = rows;
+    }
+
+    /* Add one session to the current channel. */
+
+    async function addSession() {
+        const button = $('#open-add');
+        if (!state.snapshot || button.hasAttribute('aria-busy')) return;
+        const channel = state.snapshot.channel || state.snapshot.config.channel || selectedSession()?.channel;
+        if (!channel) {
+            errorToast('No channel selected', 'Choose a streamer at launch.');
+            return;
+        }
+        hideTooltip();
+        button.setAttribute('aria-busy', 'true');
+        button.setAttribute('aria-disabled', 'true');
+        try {
+            // Older configurations can still have a saved count cap.
+            if (Number(configValue('limits.maxSessions')) > 0) {
+                await writeConfig({ limits: { maxSessions: 0 } });
+            }
+            const previousCount = state.sessions.size;
+            const result = await api('/api/sessions', { method: 'POST', body: { count: 1, channel } });
+            if (result?.added?.length === 0) {
+                errorToast('Session not added', result.errors?.join(' ') || result.reason || 'Check the memory limit in Settings.');
+            } else if (state.sessions.size === previousCount) {
+                // A delayed session:add event shouldn't leave the map stale until the next poll.
+                await pollStatus();
+            }
+        } catch (err) {
+            errorToast('Session not added', err.data?.errors?.join(' ') || err.message, addSession);
+        } finally {
+            button.removeAttribute('aria-busy');
+            button.removeAttribute('aria-disabled');
+        }
     }
 
     /* Onboarding */
@@ -1137,6 +1140,7 @@
 
     function renderOnboarding() {
         const active = onboardingActive();
+        const wasActive = document.body.classList.contains('onboarding-mode');
         document.body.classList.toggle('onboarding-mode', active && state.view === 'sessions');
         const onboarding = $('#onboarding');
         const dashboard = $('#dashboard');
@@ -1144,6 +1148,7 @@
         if (!active) {
             onboarding.hidden = true;
             dashboard.hidden = false;
+            if (wasActive) requestAnimationFrame(updateTabThumb);
             return;
         }
         onboarding.hidden = false;
@@ -1156,23 +1161,25 @@
         } else {
             channelForm.hidden = true;
             countForm.hidden = false;
-            $('#onboarding-step-text').textContent = `Watching ${state.onboardingChannel}. You can add or remove sessions at any time.`;
+            $('#onboarding-step-text').textContent = `twitch.tv/${state.onboardingChannel}`;
             const countInput = $('#onboarding-count');
             if (!countInput.dataset.touched) countInput.value = String(state.snapshot.config.sessions ?? 1);
         }
     }
 
     function bindOnboarding() {
+        let validationToast;
         $('#onboarding-channel-form').addEventListener('submit', (event) => {
             event.preventDefault();
             const input = $('#onboarding-channel');
             const value = input.value.trim().replace(/^https?:\/\/(www\.)?twitch\.tv\//i, '').replace(/^\/+|\/+$/g, '');
             if (!value) {
                 shake(input);
-                showToast({ title: 'Channel name is missing', text: 'Enter the Twitch channel you want to watch.', kind: 'error' });
+                validationToast = showToast({ title: 'Enter a streamer name', text: 'Use a Twitch username or link.', kind: 'error' });
                 input.focus();
                 return;
             }
+            removeToast(validationToast);
             state.onboardingChannel = value;
             state.onboardingStep = 2;
             renderOnboarding();
@@ -1183,6 +1190,7 @@
             });
         });
         $('#onboarding-back').addEventListener('click', () => {
+            removeToast(validationToast);
             state.onboardingStep = 1;
             $('#onboarding-count').dataset.touched = '';
             renderOnboarding();
@@ -1191,23 +1199,25 @@
         $('#onboarding-count-form').addEventListener('submit', async (event) => {
             event.preventDefault();
             const countInput = $('#onboarding-count');
-            const count = Math.floor(Number(countInput.value));
-            if (!Number.isFinite(count) || count < 0) {
+            const count = countInput.valueAsNumber;
+            if (!countInput.validity.valid) {
                 shake(countInput);
-                showToast({ title: 'Session count isn’t valid', text: 'Enter zero or a positive whole number.', kind: 'error' });
+                validationToast = showToast({ title: 'Check the session count', text: 'Enter a whole number from 0 to 1,000.', kind: 'error' });
                 countInput.focus();
                 return;
             }
+            removeToast(validationToast);
             const startBtn = $('#onboarding-start');
-            const label = $('.btn-label', startBtn) || startBtn;
+            if (startBtn.classList.contains('loading')) return;
+            const label = $('.btn-label', startBtn);
             const previousLabel = label.textContent;
             startBtn.classList.add('loading');
             label.textContent = 'Starting';
             try {
                 const channel = state.onboardingChannel;
-                const result = await api('/api/config', { method: 'PATCH', body: { channel, sessions: count } });
-                state.snapshot.config = result.config;
-                showToast({ title: `Watching ${channel}`, text: count > 0 ? `Opening ${count} ${count === 1 ? 'session' : 'sessions'} now.` : 'Add sessions whenever you are ready.' });
+                const config = await writeConfig({ channel, sessions: count });
+                applySnapshot({ ...state.snapshot, channel: config.channel || channel, config });
+                showToast({ title: 'Channel saved', text: count > 0 ? `Opening ${count} ${count === 1 ? 'session' : 'sessions'} now.` : 'Add sessions whenever you are ready.' });
                 if (count > 0) {
                     api('/api/sessions', { method: 'POST', body: { count, channel } }).catch((err) => {
                         errorToast('Those sessions didn’t start', err.message || 'Try adding them from the dashboard.', () => {});
@@ -1225,18 +1235,13 @@
 
     /* Settings */
 
-    function savedMarkHtml(id) {
-        return `<span class="saved-mark" id="${id}" aria-live="polite"></span>`;
-    }
-
     function settingsShell(title, lead, innerHtml) {
         return `
             <section class="settings-pane" aria-labelledby="settings-pane-title">
                 <div class="settings-pane-head">
                     <h2 class="settings-pane-title" id="settings-pane-title">${esc(title)}</h2>
-                    ${savedMarkHtml('settings-saved')}
                 </div>
-                <p class="settings-pane-lead">${esc(lead)}</p>
+                ${lead ? `<p class="settings-pane-lead">${esc(lead)}</p>` : ''}
                 ${innerHtml}
             </section>`;
     }
@@ -1325,11 +1330,24 @@
         for (const button of $$('.topic-btn')) {
             button.setAttribute('aria-current', button.dataset.topic === topic ? 'true' : 'false');
         }
+        // A live snapshot can arrive mid-transition. Update existing toggles in place.
+        if (state.renderedSettingsTopic === topic && (topic === 'playback' || topic === 'optimizations')) {
+            for (const sw of $$('[data-switch-path]:not([aria-busy])', root)) {
+                sw.setAttribute('aria-checked', String(!!configValue(sw.dataset.switchPath)));
+            }
+            for (const group of $$('[data-choice-path]', root)) {
+                if (group.dataset.busy === '1') continue;
+                const current = configValue(group.dataset.choicePath);
+                for (const pill of $$('.pill', group)) {
+                    pill.setAttribute('aria-pressed', String(pill.dataset.choice === current));
+                }
+            }
+            state.renderedSettingsConfig = JSON.stringify(config);
+            return;
+        }
         let html = '';
         if (topic === 'playback') {
-            html = settingsShell('Playback', 'Defaults for new sessions. Existing sessions keep their own controls until you change them.', [
-                settingRow('Twitch channel', 'Used for new sessions and the viewer count. Existing sessions stay on the channel they opened with.', fieldHtml('channel', { value: config.channel || '', placeholder: 'channel name' })),
-                settingRow('Startup session count', 'How many sessions the app opens when it launches next.', fieldHtml('sessions', { type: 'number', value: config.sessions, min: 0, step: 1 })),
+            html = settingsShell('Playback', '', [
                 settingRow('Default video quality', 'Checked after switching. Auto is restored when playback stalls or the stream doesn’t offer it.', pillsHtml('quality', QUALITY_ORDER, config.quality, QUALITY_LABELS)),
                 settingRow('Start sessions muted', 'Muting only changes sound. Playback and counting stay the same.', switchHtml('muted', 'Start sessions muted', config.muted)),
                 settingRow('Audio-only by default', 'Lowest quality plus muted, with video still decoding so Twitch counts the session.', switchHtml('audioOnly', 'Audio-only by default', config.audioOnly)),
@@ -1337,20 +1355,19 @@
             ].join(''));
         } else if (topic === 'limits') {
             const limits = config.limits;
-            html = settingsShell('Limits', 'The app estimates its memory from Node and each Chrome instance, then blocks new sessions before it passes your cap. These numbers are estimates, not hard OS limits.', [
-                settingRow('Memory limit', 'New sessions stop when the estimated app memory would pass this. For example, 8192 MB allows about 8 GB.', `
+            html = settingsShell('Limits', '', [
+                settingRow('Memory limit', 'The app checks this estimate before opening a session.', `
                     <div class="slider-row">
                         <div class="limit-head"><span class="pane-note">App memory cap</span><span class="limit-value prices" data-limit-label="memoryLimitMB">${esc(formatMB(limits.memoryLimitMB))}</span></div>
                         <input class="slider" type="range" min="512" max="32768" step="256" value="${esc(limits.memoryLimitMB)}" data-slider-path="limits.memoryLimitMB" aria-label="Memory limit in MB">
                     </div>`),
-                settingRow('Maximum sessions', 'Zero means no session limit.', fieldHtml('limits.maxSessions', { type: 'number', value: limits.maxSessions, min: 0, step: 1 })),
                 settingRow('RAM estimate per session', 'Used for the admission estimate and the resource bar.', fieldHtml('limits.sessionMemoryMB', { type: 'number', value: limits.sessionMemoryMB, min: 16, step: 1 })),
                 settingRow('RAM estimate per Chrome', 'One shared Chrome is used without custom proxies; each custom proxy adds its own Chrome.', fieldHtml('limits.browserMemoryMB', { type: 'number', value: limits.browserMemoryMB, min: 32, step: 1 })),
                 settingRow('Renderer JS heap cap', 'Passed to new Chrome instances as --js-flags max-old-space-size, capping each renderer’s V8 heap in MB.', fieldHtml('limits.perSessionHeapMB', { type: 'number', value: limits.perSessionHeapMB, min: 64, step: 16 })),
                 settingRow('When the limit is passed', 'Stop oldest closes the oldest session, which lowers the counted viewers. Reject only blocks new sessions.', pillsHtml('limits.enforceMode', ['reject', 'stop-oldest'], limits.enforceMode, { reject: 'Reject new sessions', 'stop-oldest': 'Stop oldest' })),
             ].join(''));
         } else if (topic === 'proxies') {
-            html = settingsShell('Proxies', 'Two proxy layers: custom forward proxies for the whole browser connection, and web proxy sites for the channel submission step.', [
+            html = settingsShell('Proxies', '', [
                 settingRow('Custom proxies', 'HTTP or SOCKS addresses applied per Chrome instance with --proxy-server and assigned round-robin to new sessions. Usernames and passwords aren’t supported by Chrome’s command line.', listEditorHtml('proxies', config.proxies, 'e.g. socks5://203.0.113.10:1080')),
                 settingRow('Web proxy sites', 'Rotating sites that receive the channel URL submission before the tab opens the real Twitch page.', listEditorHtml('webProxySites', config.webProxySites, 'e.g. https://www.croxyproxy.com/')),
             ].join(''));
@@ -1373,6 +1390,8 @@
             ].join(''));
         }
         root.innerHTML = html;
+        state.renderedSettingsConfig = JSON.stringify(config);
+        state.renderedSettingsTopic = topic;
         bindSettingsHandlers();
     }
 
@@ -1390,19 +1409,25 @@
             update();
             slider.addEventListener('input', update);
             slider.addEventListener('change', async () => {
-                slider.dataset.previous = slider.dataset.previous || '';
+                if (slider.hasAttribute('aria-busy')) return;
+                slider.setAttribute('aria-busy', 'true');
                 const value = Number(slider.value);
-                const saved = await saveConfigPatch(pathPatch(slider.dataset.sliderPath, value), { control: slider, saved: 'settings-saved' });
+                const saved = await saveConfigPatch(pathPatch(slider.dataset.sliderPath, value), { control: slider });
+                slider.removeAttribute('aria-busy');
                 if (!saved) renderSettings();
-                else slider.dataset.previous = String(value);
             });
         }
         for (const sw of $$('[data-switch-path]', root)) {
             sw.addEventListener('click', async () => {
+                if (sw.hasAttribute('aria-busy')) return;
                 const path = sw.dataset.switchPath;
                 const next = sw.getAttribute('aria-checked') !== 'true';
                 sw.setAttribute('aria-checked', next ? 'true' : 'false');
-                const saved = await saveConfigPatch(pathPatch(path, next), { control: sw, saved: 'settings-saved' });
+                sw.setAttribute('aria-busy', 'true');
+                sw.classList.add('pending');
+                const saved = await saveConfigPatch(pathPatch(path, next), { control: sw });
+                sw.removeAttribute('aria-busy');
+                sw.classList.remove('pending');
                 if (!saved) {
                     sw.setAttribute('aria-checked', next ? 'false' : 'true');
                     sw.classList.add('shake');
@@ -1414,10 +1439,15 @@
             const path = group.dataset.choicePath;
             for (const pill of $$('.pill', group)) {
                 pill.addEventListener('click', async () => {
+                    if (group.dataset.busy === '1') return;
+                    group.dataset.busy = '1';
                     const value = pill.dataset.choice;
                     for (const other of $$('.pill', group)) other.setAttribute('aria-pressed', 'false');
                     pill.setAttribute('aria-pressed', 'true');
-                    const saved = await saveConfigPatch(pathPatch(path, value), { control: pill, saved: 'settings-saved' });
+                    pill.classList.add('pending');
+                    const saved = await saveConfigPatch(pathPatch(path, value), { control: pill });
+                    group.dataset.busy = '';
+                    pill.classList.remove('pending');
                     if (!saved) {
                         const current = configValue(path);
                         for (const other of $$('.pill', group)) other.setAttribute('aria-pressed', other.dataset.choice === current ? 'true' : 'false');
@@ -1434,8 +1464,10 @@
                 return String(configValue(path) ?? '');
             };
             field.dataset.previous = field.value;
+            let committing = false;
             const commit = async () => {
-                if (field.value === field.dataset.previous) return;
+                if (committing || field.value === field.dataset.previous) return;
+                committing = true;
                 let value;
                 if (type === 'seconds') {
                     const sec = Number(field.value);
@@ -1443,6 +1475,7 @@
                         shake(field);
                         errorToast('That check interval wasn’t saved', 'Use a whole number of 5 seconds or more.');
                         field.value = field.dataset.previous;
+                        committing = false;
                         return;
                     }
                     value = Math.round(sec) * 1000;
@@ -1455,24 +1488,17 @@
                         shake(field);
                         errorToast('That number wasn’t saved', min >= 0 ? `Use a whole number of ${min} or more.` : 'Use a whole number.');
                         field.value = original();
+                        committing = false;
                         return;
                     }
                     value = Math.round(number);
                     field.value = String(value);
-                } else if (path === 'channel') {
-                    value = field.value.trim().replace(/^https?:\/\/(www\.)?twitch\.tv\//i, '').replace(/^\/+|\/+$/g, '');
-                    if (!value) {
-                        shake(field);
-                        showToast({ title: 'Channel name is missing', text: 'Enter the Twitch channel used for new sessions.', kind: 'error' });
-                        field.value = original();
-                        return;
-                    }
-                    field.value = value;
                 } else {
                     value = field.value.trim();
                 }
-                const saved = await saveConfigPatch(pathPatch(path, value), { control: field, saved: 'settings-saved' });
-                if (saved) field.dataset.previous = value;
+                const saved = await saveConfigPatch(pathPatch(path, value), { control: field });
+                committing = false;
+                if (saved) field.dataset.previous = field.value;
                 else field.value = field.dataset.previous;
             };
             field.addEventListener('blur', commit);
@@ -1494,27 +1520,60 @@
                 : 'Use an address like https://www.example.com/.';
 
             const collect = () => $$('input[data-list-path]', listRoot).map((input) => input.value.trim());
+            const ensureEmpty = () => {
+                if (!$$('input[data-list-path]', listRoot).length) {
+                    if (!$('[data-list-empty]', listRoot)) {
+                        const p = document.createElement('p');
+                        p.className = 'pane-note';
+                        p.setAttribute('data-list-empty', '');
+                        p.textContent = 'None added yet.';
+                        listRoot.insertBefore(p, $('.add-row-btn', listRoot));
+                    }
+                } else {
+                    const empty = $('[data-list-empty]', listRoot);
+                    if (empty) empty.remove();
+                }
+            };
             const saveValues = async (values, control, structural = false) => {
                 const check = validate(values);
                 if (!check.ok) {
                     shake(control);
-                    errorToast(invalidTitle, path === 'proxies' && /Authenticated proxy/.test(check.message) ? `${check.message}` : `${invalidText}`, null);
+                    const auth = /Authenticated proxy/.test(check.message);
+                    errorToast(invalidTitle, auth ? check.message : invalidText);
                     return false;
                 }
-                const saved = await saveConfigPatch(pathPatch(path, values), { control, saved: 'settings-saved' });
+                const current = configValue(path) || [];
+                if (JSON.stringify(values) === JSON.stringify(current)) {
+                    if (structural) renderSettings();
+                    return true;
+                }
+                const saved = await saveConfigPatch(pathPatch(path, values), { control });
                 if (saved) {
-                    const current = configValue(path) || [];
+                    const normalized = configValue(path) || [];
                     if (structural) {
                         renderSettings();
-                        showSaved('settings-saved');
+                        const again = $(`[data-list-root="${path}"]`, $('#settings-content'));
+                        const target = again?.querySelector('input[data-list-path]') || again?.querySelector('[data-list-add]');
+                        target?.focus({ preventScroll: true });
                     } else {
                         // Reflect server-normalized values without rebuilding the editor.
-                        const inputs = $$('input[data-list-path]', listRoot);
-                        inputs.forEach((input, index) => { if (current[index] !== undefined) input.value = current[index]; input.dataset.previous = input.value; });
+                        let index = 0;
+                        for (const input of $$('input[data-list-path]', listRoot)) {
+                            if (!input.value.trim()) continue;
+                            if (normalized[index] !== undefined) input.value = normalized[index];
+                            input.dataset.previous = input.value;
+                            index++;
+                        }
                     }
                 }
                 return saved;
             };
+
+            // Keep the focused input through add/remove clicks so blur/commit and the
+            // click don't race into two overlapping config writes.
+            listRoot.addEventListener('pointerdown', (event) => {
+                if (event.target.closest('[data-list-add], [data-list-remove]')) event.preventDefault();
+            });
 
             listRoot.addEventListener('click', async (event) => {
                 const addBtn = event.target.closest('[data-list-add]');
@@ -1537,21 +1596,20 @@
                 }
                 const removeBtn = event.target.closest('[data-list-remove]');
                 if (removeBtn) {
+                    if (removeBtn.hasAttribute('aria-busy')) return;
                     const row = removeBtn.closest('.proxy-row');
                     const input = $('input', row);
                     const hadValue = input.value.trim() !== '';
+                    row.dataset.removing = 'true';
                     row.remove();
-                    if (!$$('input[data-list-path]', listRoot).length) {
-                        const p = document.createElement('p');
-                        p.className = 'pane-note';
-                        p.setAttribute('data-list-empty', '');
-                        p.textContent = 'None added yet.';
-                        listRoot.insertBefore(p, $('.add-row-btn', listRoot));
-                    }
-                    if (hadValue) await saveValues(collect(), removeBtn, true);
-                    else {
-                        const current = configValue(path) || [];
-                        if (!$$('input[data-list-path]', listRoot).length && current.length === 0) return;
+                    ensureEmpty();
+                    const values = collect().filter(Boolean);
+                    const current = configValue(path) || [];
+                    if (hadValue || JSON.stringify(values) !== JSON.stringify(current)) {
+                        removeBtn.setAttribute('aria-busy', 'true');
+                        const saved = await saveValues(values, removeBtn, true);
+                        removeBtn.removeAttribute('aria-busy');
+                        if (!saved) renderSettings();
                     }
                 }
             });
@@ -1565,22 +1623,42 @@
     function bindListRow(row, path, listRoot, validate, saveValues, invalidTitle, invalidText, isNew) {
         const input = $('input', row);
         input.dataset.previous = input.value;
+        let committing = false;
         const commit = async () => {
-            if (!isNew && input.value === input.dataset.previous) return;
+            if (committing || row.dataset.removing === 'true') return;
             const values = $$('input[data-list-path]', listRoot).map((item) => item.value.trim());
             // Remove completely empty rows before saving.
             const nonEmpty = values.filter(Boolean);
+            const current = configValue(path) || [];
+            if (JSON.stringify(nonEmpty) === JSON.stringify(current)) {
+                input.dataset.previous = input.value;
+                return;
+            }
             const check = validate(nonEmpty);
             if (!check.ok) {
                 shake(input);
                 const auth = /Authenticated proxy/.test(check.message);
-                errorToast(invalidTitle, auth ? check.message : `${invalidText}`, null);
+                errorToast(invalidTitle, auth ? check.message : invalidText);
                 input.value = input.dataset.previous;
                 return;
             }
-            const saved = await saveConfigPatch(pathPatch(path, nonEmpty), { control: input, saved: 'settings-saved' });
-            if (saved) renderSettings();
-            else input.value = input.dataset.previous;
+            committing = true;
+            input.setAttribute('aria-busy', 'true');
+            const saved = await saveConfigPatch(pathPatch(path, nonEmpty), { control: input });
+            committing = false;
+            input.removeAttribute('aria-busy');
+            if (saved) {
+                const normalized = configValue(path) || [];
+                let index = 0;
+                for (const item of $$('input[data-list-path]', listRoot)) {
+                    if (!item.value.trim()) continue;
+                    if (normalized[index] !== undefined) item.value = normalized[index];
+                    item.dataset.previous = item.value;
+                    index++;
+                }
+            } else {
+                input.value = input.dataset.previous;
+            }
         };
         input.addEventListener('blur', commit);
         input.addEventListener('keydown', (event) => {
@@ -1605,21 +1683,21 @@
         const first = !state.snapshot;
         state.snapshot = snapshot;
         syncSessionsFromSnapshot(snapshot.sessions || []);
+        renderResources();
         renderOnboarding();
         if (!onboardingActive()) {
             renderViewer();
             renderSessions();
             renderDetail(forceDetail);
-            updateLimitsUI();
             renderActivity();
         }
         if (state.view === 'settings') {
             const active = document.activeElement;
             const editing = active && $('#settings-content')?.contains(active) && ['INPUT', 'TEXTAREA'].includes(active.tagName);
-            if (first || forceSettings || !editing) renderSettings();
-            else state.settingsStale = true;
+            const configChanged = state.renderedSettingsConfig !== JSON.stringify(snapshot.config) || state.renderedSettingsTopic !== state.topic;
+            if (first || forceSettings || (configChanged && !editing)) renderSettings();
+            else if (configChanged && editing) state.settingsStale = true;
         }
-        if (!$('#add-dialog-backdrop').hidden) updateAddNote();
     }
 
     function connectStream() {
@@ -1637,7 +1715,6 @@
                 updateSnapshotSession(session);
                 renderSessions();
                 renderDetail();
-                updateLimitsUI();
             } catch {}
         });
         es.addEventListener('session:update', (event) => {
@@ -1646,7 +1723,6 @@
                 updateSnapshotSession(session);
                 renderSessions();
                 renderDetail();
-                updateLimitsUI();
             } catch {}
         });
         es.addEventListener('session:remove', (event) => {
@@ -1655,7 +1731,6 @@
                 removeSnapshotSession(payload.id);
                 renderSessions();
                 renderDetail(true);
-                updateLimitsUI();
             } catch {}
         });
         es.addEventListener('viewer:count', (event) => {
@@ -1673,7 +1748,7 @@
                 const payload = JSON.parse(event.data);
                 if (state.snapshot) {
                     state.snapshot.resources = payload;
-                    updateLimitsUI();
+                    renderResources();
                 }
             } catch {}
         });
@@ -1694,7 +1769,7 @@
                 const config = JSON.parse(event.data);
                 if (state.snapshot) {
                     state.snapshot.config = config;
-                    updateLimitsUI();
+                    renderResources();
                     if (Date.now() - state.lastConfigSaveAt < 1000) return;
                     if (state.view === 'settings') {
                         const active = document.activeElement;
@@ -1709,6 +1784,7 @@
             try {
                 const entry = JSON.parse(event.data);
                 if (state.snapshot) {
+                    state.snapshot.logs ??= [];
                     state.snapshot.logs.push(entry);
                     if (state.snapshot.logs.length > 200) state.snapshot.logs.shift();
                     renderActivity();
@@ -1729,6 +1805,10 @@
     /* Global events */
 
     function bindGlobalEvents() {
+        $('#open-limits').addEventListener('click', () => {
+            state.topic = 'limits';
+            switchView('settings');
+        });
         $('#main-tabs').addEventListener('click', (event) => {
             const tab = event.target.closest('.tab');
             if (tab) switchView(tab.dataset.view);
@@ -1750,21 +1830,9 @@
 
         document.addEventListener('keydown', (event) => {
             if (event.key === 'Escape') {
-                if (!$('#add-dialog-backdrop').hidden) { event.preventDefault(); closeAddDialog(); return; }
-                if (!$('#help-dialog-backdrop').hidden) { event.preventDefault(); closeHelpDialog(); return; }
-            }
-            // Keep keyboard focus inside whichever dialog is open.
-            if (event.key === 'Tab') {
-                const backdrop = !$('#add-dialog-backdrop').hidden ? $('#add-dialog-backdrop')
-                    : !$('#help-dialog-backdrop').hidden ? $('#help-dialog-backdrop') : null;
-                if (!backdrop) return;
-                const focusable = $$('button, input, [href], [tabindex]:not([tabindex="-1"])', backdrop)
-                    .filter((el) => !el.disabled && el.offsetParent !== null);
-                if (!focusable.length) return;
-                const first = focusable[0];
-                const last = focusable[focusable.length - 1];
-                if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-                else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+                if (state.tooltipTarget || state.confirmRemove) event.preventDefault();
+                cancelRemove();
+                hideTooltip();
             }
         });
 
@@ -1781,7 +1849,6 @@
         document.addEventListener('visibilitychange', refreshToastTimersForVisibility);
         window.addEventListener('resize', () => {
             updateTabThumb();
-            updateHighlight();
             hideTooltip();
         });
 
@@ -1804,20 +1871,20 @@
 
     async function init() {
         document.body.dataset.view = state.view;
-        applyTheme(document.documentElement.dataset.themePref || 'system');
         bindGlobalEvents();
-        bindSessionListEvents();
+        bindHeatmapEvents();
         bindDetailEvents();
-        bindLimitsEvents();
-        bindAddDialog();
-        bindHelpDialog();
+        $('#open-add').addEventListener('click', addSession);
         bindOnboarding();
         bindSettingsTopicNav();
         await pollStatus();
         if (!state.snapshot) {
-            errorToast('The local status server didn’t answer', 'Keep this terminal window open, then try again.');
+            $('.startup').dataset.failed = '';
+            $('.startup').setAttribute('aria-label', 'Sessions unavailable');
+            errorToast('The local status server didn’t answer', 'Check the connection and try again.', () => location.reload());
             return;
         }
+        document.body.classList.remove('starting');
         connectStream();
         state.pollTimer = setInterval(pollStatus, 15000);
         state.tickTimer = setInterval(tick, 1000);

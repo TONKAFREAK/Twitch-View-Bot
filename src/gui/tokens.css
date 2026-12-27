@@ -1,51 +1,5 @@
-/* Design tokens from the Gryphold design book (light and dark are separate designs). */
+/* Tonka ViewBot uses Gryphold’s dark palette. */
 :root {
-    color-scheme: light;
-    --page: #fcfcfc;
-    --panel: #f3f3f3;
-    --raise: #ffffff;
-    --hover: #ececec;
-    --press: #e2e2e2;
-    --track: #dedede;
-    --thumb: #ffffff;
-    --field: #ffffff;
-    --field-line: #cfcfcf;
-    --line: #e6e6e6;
-    --line-strong: #cfcfcf;
-    --ink: #141414;
-    --ink-2: #505050;
-    --ink-3: #686868;
-    --action: #111827;
-    --action-hover: #263043;
-    --on-action: #ffffff;
-
-    --gain: #007041;
-    --gain-bar: #a9d3bf;
-    --gain-wash: #e3f1ea;
-    --loss: #b62e4b;
-    --loss-bar: #eaa9b6;
-    --loss-wash: #faeaed;
-    --warn: #9a4d05;
-    --warn-wash: #fbf0e2;
-
-    --focus: #2778c1;
-    --ring-a: #c4566f;
-    --ring-b: #a9783f;
-    --ring-c: #2f8a5f;
-    --candle-up: #b4b4b4;
-    --candle-down: #474747;
-    --glow-a: #efc4cd;
-    --glow-b: #f6e7d6;
-    --glow-c: #b5d6c5;
-
-    --toast-bg: #1d1d1d;
-    --toast-ink: #f5f5f5;
-    --toast-line: rgb(245 245 245 / 0.14);
-    --overlay: rgb(0 0 0 / 0.35);
-
-    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 12px rgb(0 0 0 / 0.04);
-    --shadow-float: 0 12px 40px rgb(0 0 0 / 0.14), 0 2px 8px rgb(0 0 0 / 0.06);
-
     --font-display: 'Newsreader', Georgia, 'Times New Roman', serif;
     --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
     --font-mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
@@ -60,9 +14,7 @@
     --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
     --ease-in-out: cubic-bezier(0.645, 0.045, 0.355, 1);
     --ease-soft: cubic-bezier(0.3, 0.1, 0.1, 1);
-}
 
-[data-theme='dark'] {
     color-scheme: dark;
     --page: #141414;
     --panel: #1c1c1c;
@@ -95,8 +47,17 @@
     --ring-a: #ee8496;
     --ring-b: #dcb98a;
     --ring-c: #86c29b;
+
+    /* Gryphold’s 1.5px keyboard rings. SVG stops mirror --ring-a through --ring-c. */
+    --ring-6: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='22'%3E%3ClinearGradient id='g'%3E%3Cstop stop-color='%23ee8496'/%3E%3Cstop offset='.5' stop-color='%23dcb98a'/%3E%3Cstop offset='1' stop-color='%2386c29b'/%3E%3C/linearGradient%3E%3Crect x='0.75' y='0.75' width='118.5' height='20.5' rx='5.25' fill='none' stroke='url(%23g)' stroke-width='1.5'/%3E%3C/svg%3E");
+    --ring-9: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='28'%3E%3ClinearGradient id='g'%3E%3Cstop stop-color='%23ee8496'/%3E%3Cstop offset='.5' stop-color='%23dcb98a'/%3E%3Cstop offset='1' stop-color='%2386c29b'/%3E%3C/linearGradient%3E%3Crect x='0.75' y='0.75' width='118.5' height='26.5' rx='8.25' fill='none' stroke='url(%23g)' stroke-width='1.5'/%3E%3C/svg%3E");
+    --ring-15: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='40'%3E%3ClinearGradient id='g'%3E%3Cstop stop-color='%23ee8496'/%3E%3Cstop offset='.5' stop-color='%23dcb98a'/%3E%3Cstop offset='1' stop-color='%2386c29b'/%3E%3C/linearGradient%3E%3Crect x='0.75' y='0.75' width='118.5' height='38.5' rx='14.25' fill='none' stroke='url(%23g)' stroke-width='1.5'/%3E%3C/svg%3E");
+
     --candle-up: #d2d2d2;
     --candle-down: #6c6c6c;
+    --study: #4a90e2;
+    --study-fast: #8fc0f7;
+    --order: #c97c14;
     --glow-a: #4b2530;
     --glow-b: #1f1b19;
     --glow-c: #1b3d2f;
