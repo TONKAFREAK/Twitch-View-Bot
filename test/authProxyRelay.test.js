@@ -33,6 +33,15 @@ test('normalizes provider host:port:user:pass proxies without exposing credentia
     assert.equal(proxy.display, 'http://45.38.107.97:6014');
     assert.equal(proxy.chromeArg, 'http://45.38.107.97:6014');
     assert.equal(proxy.authUrl, 'http://user:pass%3Aextra@45.38.107.97:6014');
+
+    const prefixed = normalizeProxyUrl('http://45.38.107.97:6014:user:pass');
+    assert.equal(prefixed.hasCredentials, true);
+    assert.equal(prefixed.display, 'http://45.38.107.97:6014');
+    assert.equal(prefixed.authUrl, 'http://user:pass@45.38.107.97:6014');
+
+    const withoutScheme = normalizeProxyUrl('user:pass@45.38.107.97:6014');
+    assert.equal(withoutScheme.hasCredentials, true);
+    assert.equal(withoutScheme.authUrl, 'http://user:pass@45.38.107.97:6014');
 });
 
 test('authenticated proxy relay adds Basic auth for CONNECT tunnels and plain HTTP requests', async () => {

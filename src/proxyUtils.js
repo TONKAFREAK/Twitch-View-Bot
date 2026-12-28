@@ -10,6 +10,11 @@ function normalizeProxyUrl(raw) {
         value = authMatch
             ? `http://${encodeURIComponent(authMatch[3])}:${encodeURIComponent(authMatch[4])}@${authMatch[1]}:${authMatch[2]}`
             : `http://${value}`;
+    } else {
+        const schemeAuth = value.match(/^([a-z][a-z0-9+.-]*):\/\/([^:\s/]+):(\d+):([^:\s]+):(.+)$/i);
+        if (schemeAuth) {
+            value = `${schemeAuth[1]}://${encodeURIComponent(schemeAuth[4])}:${encodeURIComponent(schemeAuth[5])}@${schemeAuth[2]}:${schemeAuth[3]}`;
+        }
     }
     try {
         const url = new URL(value);
