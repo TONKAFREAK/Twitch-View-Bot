@@ -74,19 +74,22 @@ test('renderDashboard shows sessions, viewer count, resources, and key hints', (
     const lines = renderDashboard(snapshot, { selected: 0, statusUrl: 'http://127.0.0.1:4848' }, 120, 34);
     assert.ok(lines.length <= 34);
     const text = stripAnsi(lines.join('\n'));
-    assert.match(text, /TWITCH VIEW BOT/);
+    assert.match(text, /Tonka ViewBot/);
     assert.match(text, /fixture_channel/);
-    assert.match(text, /Twitch viewers 7/);
-    assert.match(text, /PLAYING/);
-    assert.match(text, /UNVERIFIED/);
-    assert.match(text, /#1/);
-    assert.match(text, /#2/);
+    assert.match(text, /7 viewers/);
+    assert.match(text, /Playing 1/);
+    assert.match(text, /Unverified 1/);
+    assert.match(text, /Session #1/);
     assert.match(text, /160p/);
-    assert.match(text, /socks5:\/\/127\.0\.0\.1:1080/);
+    const next = stripAnsi(renderDashboard(snapshot, { selected: 1 }, 120, 34).join('\n'));
+    assert.match(next, /Session #2/);
+    assert.match(next, /socks5:\/\/127\.0\.0\.1:1080/);
+    assert.doesNotMatch(text, /socks5:/);
+    assert.ok(text.indexOf('Quality skipped') < text.indexOf('Video advancing'));
     assert.match(text, /RAM/);
     assert.match(text, /650 MB/);
     assert.match(text, /http:\/\/127\.0\.0\.1:4848/);
-    assert.match(text, /\[a\] add/);
+    assert.match(text, / a +Add/);
     assert.equal(lines.every((line) => stripAnsi(line).length <= 120), true);
 });
 
@@ -94,7 +97,7 @@ test('renderSettings lists editable configuration fields and current values', ()
     const state = { settingsIndex: 0, configPath: 'config.json', message: '' };
     const lines = renderSettings(snapshot.config, state, 110, 30);
     const text = stripAnsi(lines.join('\n'));
-    assert.match(text, /SETTINGS/);
+    assert.match(text, /Settings/);
     assert.match(text, /Twitch channel/);
     assert.match(text, /fixture_channel/);
     assert.match(text, /App memory limit/);
@@ -188,7 +191,7 @@ test('Tui shows the banner splash on a TTY and dismisses it on input', () => {
         tui.handleInput('s');
         assert.equal(tui.splash, false);
         tui.render();
-        assert.match(stripAnsi(output), /SETTINGS/);
+        assert.match(stripAnsi(output), /Settings/);
     } finally {
         process.stdout.write = originalWrite;
         Object.defineProperty(process.stdout, 'isTTY', { value: originalIsTTY, configurable: true });
@@ -198,18 +201,131 @@ test('Tui shows the banner splash on a TTY and dismisses it on input', () => {
 
 test('help, modal, and small formatters render without errors', () => {
     const help = stripAnsi(renderHelp(100, 30).join('\n'));
-    assert.match(help, /SESSIONS/);
-    assert.match(help, /HOW VIEWERS ARE COUNTED/);
+    assert.match(help, /Keyboard shortcuts/);
+    assert.match(help, /Select a session/);
+    assert.match(help, /Viewer count/);
     assert.match(help, /audio-only/i);
     const modal = stripAnsi(renderModal({ type: 'prompt', title: 'ADD SESSIONS', label: 'How many?', value: '3' }, 100).join('\n'));
     assert.match(modal, /ADD SESSIONS/);
     assert.match(modal, /How many\?/);
-    assert.match(modal, /› 3/);
-    assert.match(stripAnsi(statusBadge('playing')), /PLAYING/);
+    assert.match(modal, /3▏/);
+    assert.match(stripAnsi(statusBadge('playing')), /Playing/);
     assert.equal(formatMB(2048), '2.00 GB');
     assert.equal(formatMB(512), '512 MB');
     assert.equal(formatDuration(125000), '02:05');
     assert.equal(formatDuration(3725000), '1h 02m');
+});
+
+test('layout fits the terminal and keeps long lists scrolled to the selection', () => {
+    const { default: stringWidth } = require('string-width');
+    const many = Array.from({ length: 350 }, (_, i) => ({ ...snapshot.sessions[i % 2], id: i + 1 }));
+    const crowded = { ...snapshot, sessions: many, channel: '夜の放送 ' + '☆'.repeat(200) };
+    for (const [width, height] of [[34, 13], [48, 15], [80, 24], [110, 27], [140, 40]]) {
+        const lines = renderDashboard(crowded, { selected: 349 }, width, height).map(stripAnsi);
+        assert.equal(lines.length, height);
+        assert.ok(lines.every(line => stringWidth(line) === width));
+        assert.match(lines.join('\n'), /#350/);
+        assert.match(lines.join('\n'), /\[■\]/);
+        assert.match(lines.at(-1), /Help/);
+        const last = renderSettings(snapshot.config, { settingsIndex: SETTINGS_FIELDS.length - 1 }, width, height);
+        assert.match(stripAnsi(last.join('\n')), /› Status server/);
+        assert.ok(last.every(line => stringWidth(stripAnsi(line)) <= width));
+    }
+});
+
+test('layout handles empty data, narrow prompts and untrusted terminal control characters', () => {
+    const channel = '\x1b[2Jnightwatch\n\x1b]0;malicious\x07';
+    const lines = renderDashboard({ channel }, { selected: 0 }, 80, 24);
+    assert.ok(!lines.join('').includes('\x1b[2J'));
+    assert.ok(!lines.join('').includes('\x1b]0;'));
+    const text = stripAnsi(lines.join('\n'));
+    assert.match(text, /nightwatch/);
+    assert.match(text, /No sessions yet/);
+    assert.match(text, /No activity yet/);
+    assert.doesNotMatch(text, /undefined|NaN/);
+    const modal = renderModal({ title: 'Edit', type: 'prompt', value: 'a'.repeat(60) + 'tail' }, 30);
+    assert.match(stripAnsi(modal.join('\n')), /…a+tail▏/);
+    assert.ok(modal.every(line => stripAnsi(line).length <= 30));
+});
+
+test('stopping while the asynchronous renderer loads releases it without drawing', async () => {
+    const { EventEmitter } = require('node:events');
+    const { Tui } = require('../src/tui');
+    const manager = new EventEmitter();
+    let finish, disposed = 0;
+    const tui = new Tui(manager, {
+        splash: false,
+        createScreen: () => new Promise(resolve => { finish = resolve; }),
+    });
+    const started = tui.start();
+    tui.stop();
+    finish({ destroy: () => disposed++, draw: () => assert.fail('closed screen was drawn') });
+    await started;
+    assert.equal(disposed, 1);
+    assert.equal(tui.screen, null);
+    assert.deepEqual(manager.eventNames(), []);
+});
+
+test('OpenTUI renders the GUI colors, reacts to keys, resizes and releases its renderer', async t => {
+    const { nativeSupported, bindOpenTui } = require('../src/ui/terminalScreen');
+    if (!nativeSupported()) return t.skip('OpenTUI needs Node 26.4+');
+    try { require.resolve('@opentui/core'); } catch { return t.skip('Optional native dependency not installed'); }
+    const core = await import('@opentui/core');
+    const { createTestRenderer } = await import('@opentui/core/testing');
+    const { EventEmitter } = require('node:events');
+    const { Tui } = require('../src/tui');
+    const manager = Object.assign(new EventEmitter(), {
+        config: snapshot.config, getSnapshot: () => snapshot, getSessionList: () => snapshot.sessions,
+    });
+    const testScreen = await createTestRenderer({ width: 108, height: 30, useKittyKeyboard: null });
+    const { renderer, mockInput, captureCharFrame, captureSpans, renderOnce, resize } = testScreen;
+    const tui = new Tui(manager, {
+        splash: false, createScreen: async events => bindOpenTui(core, renderer, events),
+    });
+    const draw = async () => { tui.render(); await renderOnce(); return captureCharFrame(); };
+    try {
+        await tui.start();
+        assert.match(await draw(), /Session #1/);
+        const header = captureSpans().lines[0].spans.find(part => part.text.includes('Tonka'));
+        assert.deepEqual(header.fg.toInts().slice(0, 3), [240, 240, 240]);
+        assert.deepEqual(header.bg.toInts().slice(0, 3), [28, 28, 28]);
+        await mockInput.pasteBracketedText('s');
+        assert.equal(tui.state.view, 'dashboard');
+        mockInput.pressArrow('down');
+        assert.match(await draw(), /Session #2/);
+        resize(60, 18);
+        await renderOnce();
+        assert.equal(captureSpans().cols, 60);
+        assert.equal(captureSpans().rows, 18);
+        assert.match(captureCharFrame(), /#2/);
+        mockInput.pressKey('s');
+        assert.match(await draw(), /Playback defaults/);
+        mockInput.pressKey('s');
+        mockInput.pressKey('h');
+        assert.match(await draw(), /Keyboard shortcuts/);
+        mockInput.pressKey('h');
+        resize(100, 30);
+        await tui.openSetup({
+            channel: 'nightwatch', sessions: 0, output: { isTTY: false },
+            history: { read: async () => [], save: async () => assert.fail('unexpected write') },
+            onSubmit: () => assert.fail('unexpected submit'),
+        });
+        assert.match(await draw(), /Choose a streamer/);
+        assert.match(captureCharFrame(), /Recent streamers/);
+        const colors = captureSpans().lines.flatMap(line => line.spans.map(part => part.fg.toInts().slice(0, 3).join(',')));
+        assert.ok(colors.includes('238,132,150') && colors.includes('134,194,155'));
+        await mockInput.pasteBracketedText('sample_channel');
+        assert.match(await draw(), /sample_channel▏/);
+        mockInput.pressEnter();
+        assert.match(await draw(), /Number of sessions/);
+        mockInput.pressCtrlC();
+        assert.equal(tui.closed, true);
+        assert.equal(renderer.isDestroyed, true);
+        assert.deepEqual(manager.eventNames(), []);
+    } finally {
+        tui.stop();
+        await testScreen.dispose();
+    }
 });
 
 test('terminal setup renders the Add proxies stage after the session count', async () => {

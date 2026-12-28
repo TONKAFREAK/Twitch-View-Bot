@@ -1,354 +1,10 @@
 const { QUALITY_CHOICES } = require('./sessionControl');
-const { BANNER_LINES } = require('./banner');
 const { TerminalSetup } = require('./ui/terminalSetup');
 
-const C = {
-    reset: '\x1b[0m',
-    bold: '\x1b[1m',
-    boldOff: '\x1b[22m',
-    dim: '\x1b[2m',
-    dimOff: '\x1b[22m',
-    fg: (rgb) => `\x1b[38;2;${rgb[0]};${rgb[1]};${rgb[2]}m`,
-    fgOff: '\x1b[39m',
-    bg: (rgb) => `\x1b[48;2;${rgb[0]};${rgb[1]};${rgb[2]}m`,
-    bgOff: '\x1b[49m',
-};
-
-const COL = {
-    cyan: [34, 211, 238],
-    magenta: [192, 132, 252],
-    green: [52, 211, 153],
-    yellow: [251, 191, 36],
-    red: [248, 113, 113],
-    orange: [251, 146, 60],
-    blue: [96, 165, 250],
-    slate: [148, 163, 184],
-    white: [241, 245, 249],
-    muted: [100, 116, 139],
-    selectedBg: [30, 41, 59],
-    panelTitle: [56, 189, 248],
-    bannerRed: [232, 38, 48],
-};
-
-const ANSI_RE = /\x1b\[[0-9;]*m/g;
-const stripAnsi = (text) => String(text ?? '').replace(ANSI_RE, '').replace(/\x1b\]1337;File=[^\x07]*\x07/g, '  ');
-const visibleLength = (text) => stripAnsi(text).length;
-const paint = (text, rgb) => `${C.fg(rgb)}${text}${C.fgOff}`;
-const bold = (text) => `${C.bold}${text}${C.boldOff}`;
-const dim = (text) => `${C.dim}${text}${C.dimOff}`;
-
-function fit(text, width) {
-    const raw = String(text ?? '');
-    const len = visibleLength(raw);
-    if (len === width) return raw;
-    if (len > width) {
-        const plain = stripAnsi(raw);
-        return width <= 1 ? plain.slice(0, Math.max(0, width)) : plain.slice(0, width - 1) + '…';
-    }
-    return raw + ' '.repeat(width - len);
-}
-
-function cell(text, width, rgb) {
-    const fitted = fit(text, width);
-    return rgb ? paint(fitted, rgb) : fitted;
-}
-
-function formatMB(mb) {
-    if (!Number.isFinite(mb)) return '–';
-    if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
-    return `${Math.round(mb)} MB`;
-}
-
-function formatDuration(ms) {
-    if (!Number.isFinite(ms) || ms < 0) return '–';
-    const totalSeconds = Math.floor(ms / 1000);
-    const h = Math.floor(totalSeconds / 3600);
-    const m = Math.floor((totalSeconds % 3600) / 60);
-    const s = totalSeconds % 60;
-    if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-function progressBar(ratio, width = 22, rgb = COL.cyan) {
-    const clamped = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0));
-    const filled = Math.round(clamped * width);
-    return paint('█'.repeat(filled), rgb) + paint('░'.repeat(width - filled), COL.muted);
-}
-
-function statusBadge(status) {
-    const key = String(status || '').toLowerCase();
-    const map = {
-        playing: { icon: '●', color: COL.green, label: 'PLAYING' },
-        opening: { icon: '◌', color: COL.cyan, label: 'OPENING' },
-        unverified: { icon: '◐', color: COL.yellow, label: 'UNVERIFIED' },
-        blocked: { icon: '■', color: COL.orange, label: 'BLOCKED' },
-        failed: { icon: '✖', color: COL.red, label: 'FAILED' },
-        closed: { icon: '○', color: COL.muted, label: 'CLOSED' },
-    };
-    const item = map[key] || { icon: '○', color: COL.slate, label: key.toUpperCase() || 'UNKNOWN' };
-    return paint(`${item.icon} ${item.label}`, item.color);
-}
-
-function box(title, lines, width, titleColor = COL.panelTitle) {
-    const inner = Math.max(10, width - 4);
-    const titleText = ` ${title} `;
-    const fill = Math.max(0, width - 2 - visibleLength(titleText) - 2);
-    const top = paint(`╭─${titleText}${'─'.repeat(fill)}─╮`, titleColor);
-    const bottom = paint(`╰${'─'.repeat(width - 2)}╯`, titleColor);
-    const body = lines.map((line) => `${paint('│', titleColor)} ${fit(line, inner)} ${paint('│', titleColor)}`);
-    return [top, ...body, bottom];
-}
-
-function renderHeader(snapshot, state, width) {
-    const inner = Math.max(10, width - 4);
-    const title = `${paint('▌', COL.cyan)}${bold(paint('TWITCH VIEW BOT', COL.white))}  ${paint('live viewer control center', COL.muted)}`;
-    const channel = snapshot.channel ? paint(`#${snapshot.channel}`, COL.magenta) : paint('no channel set', COL.muted);
-    const viewers = Number.isFinite(snapshot.viewerCount)
-        ? `${paint('●', COL.green)} Twitch viewers ${bold(paint(String(snapshot.viewerCount), COL.white))}`
-        : paint('● viewers: waiting for Twitch PubSub...', COL.muted);
-    const stream = state.statusUrl ? paint(`status stream ${state.statusUrl}`, COL.muted) : dim('status stream disabled');
-    const stats = `${viewers}   ${paint('channel', COL.muted)} ${channel}   ${stream}`;
-    return [
-        paint('╭' + '─'.repeat(width - 2) + '╮', COL.cyan),
-        `${paint('│', COL.cyan)} ${fit(`${title}`, inner)} ${paint('│', COL.cyan)}`,
-        `${paint('│', COL.cyan)} ${fit(stats, inner)} ${paint('│', COL.cyan)}`,
-        paint('╰' + '─'.repeat(width - 2) + '╯', COL.cyan),
-    ];
-}
-
-function renderResources(snapshot, width) {
-    const r = snapshot.resources || {};
-    const ratio = r.memoryLimitMB ? r.estimatedAppMB / r.memoryLimitMB : 0;
-    const color = ratio > 0.95 ? COL.red : ratio > 0.75 ? COL.yellow : COL.green;
-    const mem = `${paint('RAM', COL.slate)} ${progressBar(ratio, 20, color)} ${paint(formatMB(r.estimatedAppMB), color)} ${dim('/')} ${paint(formatMB(r.memoryLimitMB), COL.white)} ${dim(`(limit · est. ${r.browsers || 0} Chrome, ${r.sessions || 0} sessions)`)}`;
-    const sessions = `${paint('SESSIONS', COL.slate)} ${bold(paint(`${r.sessions || 0}`, COL.white))}${dim('/')}${paint(String(r.maxSessions || 0), COL.muted)}`;
-    const sys = `${paint('SYSTEM', COL.slate)} ${paint(formatMB(r.systemFreeMB), COL.white)}${dim('/')}${paint(formatMB(r.systemTotalMB), COL.muted)} ${dim('free')}`;
-    const cpu = `${paint('CPU', COL.slate)} ${paint(`${r.cpuPercent ?? 0}%`, (r.cpuPercent || 0) > 85 ? COL.red : (r.cpuPercent || 0) > 60 ? COL.yellow : COL.cyan)}`;
-    const node = `${paint('NODE RSS', COL.slate)} ${paint(formatMB(r.nodeRssMB), COL.white)}`;
-    return box('RESOURCES & LIMITS', [
-        `${mem}`,
-        `${sessions}   ${sys}   ${cpu}   ${node}`,
-    ], width, COL.green);
-}
-
-const COLUMNS = [
-    { key: 'id', label: 'ID', width: 4 },
-    { key: 'status', label: 'STATUS', width: 13 },
-    { key: 'quality', label: 'QUALITY', width: 8 },
-    { key: 'audio', label: 'AUDIO', width: 7 },
-    { key: 'uptime', label: 'UPTIME', width: 8 },
-    { key: 'video', label: 'VIDEO', width: 13 },
-    { key: 'frames', label: 'FRAMES', width: 7 },
-    { key: 'proxy', label: 'PROXY / SITE', width: 27 },
-    { key: 'reason', label: 'STATE', width: 999 },
-];
-
-function renderSessionsPanel(snapshot, state, width, height) {
-    const sessions = snapshot.sessions || [];
-    const inner = Math.max(20, width - 4);
-    const fixed = COLUMNS.reduce((sum, col) => sum + (col.width !== 999 ? col.width + 1 : 0), 0);
-    const reasonWidth = Math.max(8, inner - fixed - 1);
-    const columns = COLUMNS.map((col) => ({ ...col, width: col.key === 'reason' ? reasonWidth : col.width }));
-    const header = columns.map((col) => cell(col.label, col.width, COL.muted)).join(' ');
-    const now = Date.now();
-    const maxRows = Math.max(1, height);
-    const rows = [];
-    for (let i = 0; i < sessions.length && i < maxRows; i++) {
-        const s = sessions[i];
-        const selected = i === state.selected;
-        const video = s.video || {};
-        const uptime = s.playSince ? formatDuration(now - s.playSince) : s.addedAt ? formatDuration(now - s.addedAt) : '–';
-        let videoText = '–';
-        if (video.time !== undefined && video.time !== null) {
-            const frameNote = video.width ? `${video.width}x${video.height}` : '';
-            videoText = `${video.time.toFixed(0)}s${video.paused ? ' ⏸' : ''}${frameNote ? ` ${frameNote}` : ''}`;
-        }
-        const audio = s.audioOnly ? '160p+m' : s.muted ? 'muted' : 'on';
-        const proxy = s.proxyLabel ? `${s.proxy ? 'P ' : 'W '}${s.proxyLabel}` : (s.proxy || 'direct');
-        const values = {
-            id: `#${s.id}`,
-            status: s.recovering ? paint('◌ RESTORING', COL.cyan) : statusBadge(s.status),
-            quality: s.quality || s.desiredQuality || 'auto',
-            audio,
-            uptime,
-            video: videoText,
-            frames: video.frames !== undefined && video.frames !== null ? String(video.frames) : '–',
-            proxy: `${s.checking ? '◌ ' : ''}${proxy}`,
-            reason: s.reason || '',
-        };
-        const line = columns.map((col) => {
-            if (col.key === 'status') {
-                const plain = stripAnsi(values.status);
-                const pad = col.width - plain.length;
-                return values.status + ' '.repeat(Math.max(0, pad));
-            }
-            return cell(values[col.key], col.width, selected ? COL.white : COL.slate);
-        }).join(' ');
-        rows.push(selected ? `${paint('▸', COL.cyan)} ${line}` : `  ${line}`);
-    }
-    if (!rows.length) {
-        rows.push(paint('  No sessions yet. Press [a] to add sessions, [s] for settings.', COL.muted));
-        rows.push(dim('  Sessions submit through a rotating web proxy site, then play the real Twitch channel directly.'));
-    }
-    return box(`SESSIONS (${sessions.length})`, [header, ...rows], width, COL.magenta);
-}
-
-function renderLogsPanel(snapshot, width, maxLines) {
-    const logs = (snapshot.logs || []).slice(-maxLines).map((entry) => {
-        const time = String(entry.time || '').slice(11, 19);
-        const color = entry.level === 'error' ? COL.red : entry.level === 'warn' ? COL.yellow : COL.slate;
-        return `${dim(time)} ${paint(entry.message, color)}`;
-    });
-    return box('ACTIVITY', logs.length ? logs : [dim('No activity yet.')], width, COL.blue);
-}
-
-function bannerBlock(width, color = COL.bannerRed) {
-    const w = Math.max(1, width);
-    const maxWidth = Math.max(...BANNER_LINES.map((line) => line.length));
-    const left = Math.max(0, Math.floor((w - maxWidth) / 2));
-    return BANNER_LINES.map((line) => fit(`${' '.repeat(left)}${paint(line, color)}`, w));
-}
-
-function renderBanner(width, height, options = {}) {
-    const w = Math.max(1, width);
-    const h = Math.max(1, height || 34);
-    const block = bannerBlock(w, options.color || COL.bannerRed);
-    const top = Math.max(0, Math.floor((h - block.length) / 2));
-    return Array.from({ length: h }, (_, index) => {
-        const offset = index - top;
-        if (offset < 0 || offset >= block.length) return ' '.repeat(w);
-        return block[offset];
-    });
-}
-
-function renderSetup(setup, width, height) {
-    const fullWidth = Math.max(1, width);
-    const w = Math.min(54, Math.max(1, fullWidth - 4));
-    const pad = ' '.repeat(Math.floor((fullWidth - w) / 2));
-    const center = text => ' '.repeat(Math.max(0, Math.floor((fullWidth - visibleLength(text)) / 2))) + text;
-    const red = text => center(paint(text, COL.bannerRed));
-    const support = BANNER_LINES.at(-2).trim();
-    const discord = BANNER_LINES.at(-1).trim();
-    let banner = bannerBlock(fullWidth);
-    if (fullWidth < Math.max(...BANNER_LINES.map(line => line.length))) {
-        // Keep the support link and avoid cutting the red art off at 80 columns.
-        const art = BANNER_LINES.slice(0, -2);
-        const indent = Math.min(...art.map(line => line.search(/\S/)));
-        const artWidth = Math.max(...art.map(line => line.length)) - indent;
-        const left = ' '.repeat(Math.max(0, Math.floor((fullWidth - artWidth) / 2)));
-        banner = artWidth <= fullWidth ? art.map(line => left + paint(line.slice(indent), COL.bannerRed)) : [red('TONKA')];
-        const words = support.split(' ');
-        const wrapAt = support.length > fullWidth ? Math.min(fullWidth, Math.ceil(support.length / 2) + 4) : fullWidth;
-        let line = '';
-        for (const word of words) {
-            if (line && line.length + word.length + 1 > wrapAt) {
-                banner.push(red(line));
-                line = '';
-            }
-            line += (line ? ' ' : '') + word;
-        }
-        banner.push(red(line), red(discord));
-    }
-    if (height < banner.length + 10) banner = [red('TONKA'), red(discord)];
-    const stage = setup.stage || (setup.channel ? (setup.count != null ? 'proxies' : 'count') : 'streamer');
-    const proxyStep = stage === 'proxies';
-    const counting = stage === 'count';
-    const options = setup.options;
-    const badge = channel => {
-        // The regular TUI redraw picks up the photo without holding up typing.
-        if (setup.portraits.enabled) void setup.portraits.load(channel);
-        return setup.portraits.badge(channel);
-    };
-    const cursor = setup.busy ? '' : paint('█', COL.cyan);
-    const label = proxyStep ? 'Proxies' : counting ? 'Number of sessions' : 'Streamer name';
-    const title = proxyStep ? 'Add proxies' : counting ? 'Set up sessions' : 'Choose a streamer';
-    const lead = proxyStep
-        ? `${badge(setup.channel)} twitch.tv/${setup.channel} · ${setup.count} ${setup.count === 1 ? 'session' : 'sessions'}`
-        : counting ? `${badge(setup.channel)} twitch.tv/${setup.channel}` : dim('Use a Twitch username or link.');
-    const value = setup.selected >= 0 ? String(options[setup.selected]) : setup.value;
-    const room = Math.max(2, w - label.length - 5);
-    let input;
-    if (proxyStep) {
-        const suggestion = setup.savedProxies.length ? setup.savedProxies.join(', ') : 'direct connection';
-        input = value
-            ? (value.length > room ? '…' + value.slice(1 - room) : value)
-            : dim(suggestion.length > room ? suggestion.slice(0, Math.max(1, room - 1)) + '…' : suggestion);
-    } else {
-        input = value.length > room ? '…' + value.slice(1 - room) : value || (counting ? dim(String(setup.suggestedCount)) : '');
-    }
-    const lines = [
-        bold(paint(title, COL.white)),
-        lead,
-        '',
-        `${label}  ${paint('›', COL.cyan)} ${input}${cursor}`,
-    ];
-    if (proxyStep) {
-        const total = Math.max(0, Number(setup.count) || 0);
-        const needed = Math.ceil(total / 3);
-        lines.push('');
-        lines.push(dim(fit('Pasted proxies start these sessions immediately.', w)));
-        lines.push(dim(fit(total > 0 ? `~${needed} prox${needed === 1 ? 'y' : 'ies'} for ${total} sessions (Twitch counts ~3 per IP).` : 'Proxies are saved for later sessions.', w)));
-    } else if (options.length) {
-        lines.push('');
-        const size = Math.max(1, Math.min(5, height - banner.length - 9));
-        const start = Math.max(0, Math.min(setup.selected - size + 1, options.length - size));
-        const range = options.length > size ? `  ${start + 1}–${start + size} of ${options.length}` : '';
-        lines.push(dim((counting ? 'Recent counts' : 'Recent streamers') + range));
-        for (let i = start; i < Math.min(options.length, start + size); i++) {
-            const selected = setup.selected === i;
-            const prefix = `${selected ? '›' : ' '} #${i + 1} `;
-            let text = String(options[i]);
-            if (!counting) {
-                const { channel, count } = setup.streamers[i];
-                const total = `${count} ${count === 1 ? 'session' : 'sessions'}`;
-                text = fit(`${badge(channel)} ${channel}`, Math.max(6, w - prefix.length - total.length - 1)) + ' ' + total;
-            }
-            const row = fit(prefix + text, w);
-            lines.push(selected ? C.bg(COL.selectedBg) + paint(row, COL.white) + C.bgOff : paint(row, COL.slate));
-        }
-    }
-    const nav = options.length ? '↑↓ select   ' : '';
-    const hint = proxyStep
-        ? (setup.savedProxies.length ? 'Enter keep saved   none=direct   Esc back' : 'Enter direct connection   Esc back')
-        : counting ? 'Enter confirm   Esc change streamer' : 'Enter continue';
-    lines.push('', setup.error ? paint(setup.error, COL.red) : dim(setup.busy ? 'Saving…' : nav + hint));
-    const rows = [...banner, '', ...lines.map(line => pad + fit(line, w))];
-    const top = Math.max(0, Math.floor((height - rows.length) / 2));
-    return [...Array(top).fill(''), ...rows].slice(-height);
-}
-
-function renderFooter(state, width) {
-    const hints = [
-        '[a] add', '[d] remove', '[r] reload', '[q] quality', '[m] mute', '[o] audio-only',
-        '[p] proxy', '[s] settings', '[h] help', '[Q] quit',
-    ].join('  ');
-    const message = state.message ? paint(state.message, state.messageLevel === 'error' ? COL.red : COL.cyan) : dim('↑/↓ select · Enter/detail');
-    const inner = Math.max(10, width - 4);
-    return [
-        `${paint('│', COL.muted)} ${fit(message, inner)} ${paint('│', COL.muted)}`,
-        `${paint('╰─', COL.muted)}${fit(hints, Math.max(0, width - 4))}${paint('─╯', COL.muted)}`,
-    ];
-}
-
-function renderDashboard(snapshot, state, width, height) {
-    const w = Math.max(60, width);
-    state.shortHelp = '↑/↓ select  a add  d remove  r reload  q quality  m mute  o audio-only  p proxy  s settings  h help  Q quit';
-    const header = renderHeader(snapshot, state, w);
-    const resources = renderResources(snapshot, w);
-    const footer = renderFooter(state, w);
-    const logLines = 4;
-    const logsStatic = renderLogsPanel(snapshot, w, logLines); // header + logLines + 2 borders = logLines+3
-    const fixedHeight = header.length + resources.length + footer.length + (logLines + 3);
-    const availableForSessions = Math.max(5, height - fixedHeight - 2);
-    const sessionBodyRows = Math.max(1, availableForSessions - 3);
-    const sessions = renderSessionsPanel(snapshot, state, w, sessionBodyRows);
-    // Clamp or trim session panel to available height.
-    const maxSessionHeight = availableForSessions;
-    const sessionLines = sessions.slice(0, maxSessionHeight);
-    const logs = renderLogsPanel(snapshot, w, Math.max(1, logLines - (maxSessionHeight - sessionLines.length)));
-    const lines = [...header, ...resources, ...sessionLines, ...logs, ...footer];
-    return lines.map((line) => fit(line, w)).slice(0, height);
-}
+const { dashboard, statusBadge, formatDuration, formatMB } = require('./ui/terminalDashboard');
+const { banner, centered, setupView, settings, help, modalView } = require('./ui/terminalForms');
+const { fit } = require('./ui/terminalStyle');
+const { ansiScreen, ansiLine, stripAnsi, nativeSupported, openTuiScreen } = require('./ui/terminalScreen');
 
 const SETTINGS_FIELDS = [
     { path: 'channel', label: 'Twitch channel', type: 'text', group: 'Playback defaults' },
@@ -364,12 +20,12 @@ const SETTINGS_FIELDS = [
     { path: 'limits.perSessionHeapMB', label: 'Renderer JS heap cap (MB)', type: 'number', min: 64, group: 'Resource limits' },
     { path: 'limits.openConcurrency', label: 'Parallel Chrome launches (1-8)', type: 'number', min: 1, group: 'Resource limits' },
     { path: 'limits.enforceMode', label: 'When over memory limit', type: 'choice', choices: ['reject', 'stop-oldest'], group: 'Resource limits' },
-    { path: 'optimizations.blockImages', label: 'Block images (saves RAM/bandwidth)', type: 'bool', group: 'Optimizations' },
+    { path: 'optimizations.blockImages', label: 'Block images', type: 'bool', group: 'Optimizations' },
     { path: 'optimizations.blockFonts', label: 'Block web fonts', type: 'bool', group: 'Optimizations' },
     { path: 'optimizations.disableChat', label: 'Disable Twitch chat websocket', type: 'bool', group: 'Optimizations' },
-    { path: 'optimizations.blockAds', label: 'Block ad/tracker hosts (keeps counting telemetry)', type: 'bool', group: 'Optimizations' },
-    { path: 'proxies', label: 'Custom HTTP/SOCKS proxies (comma separated)', type: 'list', group: 'Proxies (new sessions)' },
-    { path: 'webProxySites', label: 'Web proxy sites (comma separated)', type: 'list', group: 'Proxies (new sessions)' },
+    { path: 'optimizations.blockAds', label: 'Block ad/tracker hosts', type: 'bool', group: 'Optimizations' },
+    { path: 'proxies', label: 'Custom HTTP/SOCKS proxies', type: 'list', group: 'Proxies (new sessions)' },
+    { path: 'webProxySites', label: 'Web proxy sites', type: 'list', group: 'Proxies (new sessions)' },
     { path: 'monitorIntervalMs', label: 'Playback check interval (ms)', type: 'number', min: 5000, group: 'Monitoring' },
     { path: 'statusServer.enabled', label: 'Status stream server (SSE/JSON)', type: 'bool', group: 'Monitoring' },
     { path: 'statusServer.port', label: 'Status server port (0 = auto)', type: 'number', min: 0, group: 'Monitoring' },
@@ -389,99 +45,26 @@ function setPath(object, path, value) {
     current[keys[keys.length - 1]] = value;
 }
 
-function displaySettingValue(field, value) {
-    if (field.type === 'bool') return value ? paint('yes', COL.green) : paint('no', COL.muted);
-    if (Array.isArray(value)) return value.length ? value.join(', ') : dim('(none)');
-    return String(value ?? '');
+function setupNotes(setup) {
+    if (setup.stage !== 'proxies') return [];
+    const lines = [];
+    const total = Math.max(0, Number(setup.count) || 0);
+    const needed = Math.ceil(total / 3);
+    lines.push('Pasted proxies start these sessions immediately.');
+    lines.push(total > 0 ? `~${needed} prox${needed === 1 ? 'y' : 'ies'} for ${total} sessions (Twitch counts ~3 per IP).` : 'Proxies are saved for later sessions.');
+    return lines;
+}
+
+function frame(view, width, height) {
+    return Array.from({ length: height }, (_, y) => fit(view[y], width));
 }
 
 function renderSettings(config, state, width, height) {
-    const w = Math.max(64, width);
-    const inner = w - 4;
-    const lines = [];
-    let lastGroup = null;
-    SETTINGS_FIELDS.forEach((field, index) => {
-        if (field.group !== lastGroup) {
-            lastGroup = field.group;
-            lines.push(paint(`── ${field.group.toUpperCase()} ${'─'.repeat(Math.max(0, inner - field.group.length - 5))}`, COL.magenta));
-        }
-        const value = getPath(config, field.path);
-        const valueText = displaySettingValue(field, value);
-        const label = `${String(index + 1).padStart(2, ' ')}. ${field.label}`;
-        const selected = index === state.settingsIndex;
-        const labelWidth = Math.max(30, Math.min(52, Math.floor(inner * 0.58)));
-        const row = `${cell(label, labelWidth, selected ? COL.white : COL.slate)} ${valueText}`;
-        lines.push(selected ? `${paint('▸', COL.cyan)} ${row}` : `  ${row}`);
-    });
-    const title = `${paint('▌', COL.cyan)}${bold(paint('SETTINGS', COL.white))} ${dim(`(${state.configPath || 'config.json'})`)}`;
-    const header = [
-        paint('╭' + '─'.repeat(w - 2) + '╮', COL.cyan),
-        `${paint('│', COL.cyan)} ${fit(title, w - 4)} ${paint('│', COL.cyan)}`,
-        paint('╰' + '─'.repeat(w - 2) + '╯', COL.cyan),
-    ];
-    const maxBody = Math.max(4, height - header.length - 4);
-    // Keep selected field visible when the list is longer than the screen.
-    let start = 0;
-    if (state.settingsIndex >= maxBody) start = state.settingsIndex - maxBody + 1;
-    const visible = lines.slice(start, start + maxBody);
-    const body = visible.map((line) => fit(line, inner));
-    const footer = [
-        `${paint('│', COL.muted)} ${fit(state.message ? paint(state.message, state.messageLevel === 'error' ? COL.red : COL.cyan) : dim('↑/↓ move · Enter/←/→ edit or toggle · s/Esc back'), inner)} ${paint('│', COL.muted)}`,
-        `${paint('╰─', COL.muted)}${fit('[s/Esc] dashboard  [Enter] edit/toggle  [←/→] cycle  [Q] quit', w - 4)}${paint('─╯', COL.muted)}`,
-    ];
-    return [...header, ...body.map((line) => paint('│ ', COL.muted) + fit(line, inner + 1) + paint('│', COL.muted)), ...footer];
+    return settings(config, state, width, height, SETTINGS_FIELDS, getPath);
 }
 
-function renderHelp(width, height) {
-    const w = Math.max(64, width);
-    const inner = w - 4;
-    const lines = [
-        `${paint('SESSIONS', COL.cyan)}`,
-        '  ↑ / ↓        select a session',
-        '  a            add one or more sessions (respects memory/session limits)',
-        '  d            remove selected session (closes its tab)',
-        '  r            reload selected session and re-verify playback',
-        '  q            change selected session video quality (auto, 160p, 360p, 480p, 720p, 1080p, source)',
-        '  m            toggle muted state for selected session',
-        '  o            toggle audio-only mode for selected session (160p + muted; video stays active so Twitch counts it)',
-        '  p            move selected session to another proxy (or direct) mid-run',
-        '  x            remove all sessions',
-        '  s            settings (resource limits, proxies, optimizations, defaults)',
-        '  Q / Ctrl+C   quit and close all browsers',
-        '',
-        `${paint('HOW VIEWERS ARE COUNTED', COL.cyan)}`,
-        '  Each session submits the channel through a rotating web proxy site, then opens the real Twitch',
-        '  channel page so playback, integrity checks and telemetry work like a real viewer.',
-        '  Twitch counts roughly three viewers per public IP. Custom proxies give sessions separate playback IPs.',
-        '  Paused, blocked or uninitialized tabs are not counted; the monitor reloads stuck sessions.',
-        '',
-        `${paint('PROXIES & LIMITS', COL.cyan)}`,
-        '  Paste custom proxies in the launch prompt or Settings. They are applied per Chrome via',
-        '  --proxy-server, including video segments. Add one distinct proxy per 3 sessions you want counted;',
-        '  web proxy sites only submit the channel URL.',
-        '  The memory limit blocks new sessions when the estimated app RAM would exceed your cap.',
-        '  Use statusServer + GET /status or GET /events for a live JSON / SSE status stream.',
-    ];
-    const boxed = box('HELP', lines.slice(0, Math.max(6, height - 4)).map((line) => fit(line, inner)), w, COL.magenta);
-    const footer = paint('  Press any key to return to the dashboard.', COL.muted);
-    return [...boxed, footer].slice(0, height);
-}
-
-function renderModal(modal, width) {
-    const w = Math.min(Math.max(52, width - 12), 96);
-    const inner = w - 4;
-    const lines = [];
-    if (modal.type === 'confirm') {
-        lines.push(fit(modal.message || '', inner));
-    } else {
-        lines.push(fit(modal.label || '', inner));
-        lines.push('');
-        const value = modal.mask ? '*'.repeat(String(modal.value || '').length) : String(modal.value ?? '');
-        lines.push(paint(`› ${value}█`, COL.cyan));
-    }
-    if (modal.hint) lines.push(dim(fit(modal.hint, inner)));
-    if (modal.error) lines.push(paint(fit(modal.error, inner), COL.red));
-    return box(modal.title || 'INPUT', lines, w, COL.cyan).map((line, index, arr) => fit(line, w));
+function renderSetup(setup, width, height) {
+    return setupView(setup, width, height, setupNotes(setup));
 }
 
 class Tui {
@@ -505,23 +88,16 @@ class Tui {
         this.optionsSplash = options.splash !== false;
         this.splash = false;
         this.closed = false;
-        this.boundData = (chunk) => this.handleInput(chunk);
-        this.boundResize = () => this.render();
+        this.createScreen = options.createScreen;
+        this.screen = null;
         this.onQuit = options.onQuit || (() => {});
         this.optionsSave = options.saveConfig || null;
-        this.manager.on('session:update', () => this.scheduleRender());
-        this.manager.on('session:add', () => this.scheduleRender());
-        this.manager.on('session:remove', () => this.scheduleRender());
-        this.manager.on('viewer:count', ({ viewers }) => {
-            if (!Number.isFinite(viewers)) {
-                this.scheduleRender();
-                return;
-            }
-            this.setMessage(`Twitch viewer count: ${viewers}`, 'info', 4000);
-        });
-        this.manager.on('log', (entry) => {
+        const refresh = () => this.scheduleRender();
+        this.subscriptions = new Map(['session:update', 'session:add', 'session:remove', 'viewer:count']
+            .map(event => [event, refresh]));
+        this.subscriptions.set('log', (entry) => {
             if (entry.level === 'error' || entry.level === 'warn') {
-                this.setMessage(entry.message, entry.level === 'error' ? 'error' : 'info', 5000);
+                this.setMessage(entry.message, entry.level, 5000);
             }
             this.scheduleRender();
         });
@@ -552,56 +128,30 @@ class Tui {
     }
 
     render() {
-        if (this.closed) return;
-        const width = process.stdout.columns || 110;
-        const height = process.stdout.rows || 34;
-        if (this.state.modal?.type === 'setup') {
-            const lines = renderSetup(this.state.modal.setup, width, height);
-            while (lines.length < height) lines.push('');
-            const frame = '\x1b[H' + lines.map(line => fit(line, width)).join('\r\n') + C.reset;
-            if (frame !== this.lastSetupFrame) process.stdout.write(frame);
-            this.lastSetupFrame = frame;
-            return;
-        }
-        const snapshot = this.manager.getSnapshot();
-        if (this.state.selected >= snapshot.sessions.length) {
-            this.state.selected = Math.max(0, snapshot.sessions.length - 1);
-        }
+        if (this.closed || !this.screen) return;
+        const width = Math.max(1, this.screen.width);
+        const height = Math.max(1, this.screen.height);
+        const { modal, view } = this.state;
         let lines;
-        if (this.splash) {
-            if (this.state.modal) {
-                const block = bannerBlock(width);
-                const modalLines = renderModal(this.state.modal, width);
-                const total = block.length + 1 + modalLines.length;
-                const top = Math.max(0, Math.floor((height - total) / 2));
-                lines = Array.from({ length: height }, () => '');
-                for (let i = 0; i < block.length && top + i < height; i++) lines[top + i] = block[i];
-                const modalStart = top + block.length + 1;
-                for (let i = 0; i < modalLines.length && modalStart + i < height; i++) {
-                    const leftPad = Math.max(0, Math.floor((width - visibleLength(modalLines[i])) / 2));
-                    lines[modalStart + i] = ' '.repeat(leftPad) + modalLines[i];
-                }
-            } else {
-                lines = renderBanner(width, height);
-            }
-        } else if (this.state.view === 'settings') {
-            lines = renderSettings(snapshot.config, { ...this.state, settingsIndex: this.state.settingsIndex }, width, height);
-        } else if (this.state.view === 'help') {
-            lines = renderHelp(width, height);
+        if (modal?.type === 'setup') {
+            lines = renderSetup(modal.setup, width, height);
+        } else if (modal) {
+            const dialog = modalView(modal, width);
+            const room = Math.max(0, height - dialog.length - 1);
+            const logo = this.splash && room ? [...banner(width, room), []] : [];
+            lines = centered([...logo, ...dialog].slice(-height), width, height);
+        } else if (this.splash) {
+            lines = centered(banner(width, height), width, height);
+        } else if (view === 'help') {
+            lines = help(width, height);
         } else {
-            lines = renderDashboard(snapshot, this.state, width, height);
+            const snapshot = this.manager.getSnapshot();
+            this.state.selected = Math.min(this.state.selected, Math.max(0, snapshot.sessions.length - 1));
+            lines = view === 'settings'
+                ? renderSettings(snapshot.config, this.state, width, height)
+                : dashboard(snapshot, this.state, width, height);
         }
-        if (this.state.modal && !this.splash) {
-            const modalLines = renderModal(this.state.modal, width);
-            const start = Math.max(0, Math.floor((height - modalLines.length) / 2));
-            for (let i = 0; i < modalLines.length && start + i < lines.length; i++) {
-                const leftPad = Math.max(0, Math.floor((width - visibleLength(modalLines[i])) / 2));
-                lines[start + i] = ' '.repeat(leftPad) + modalLines[i];
-            }
-        }
-        while (lines.length < height) lines.push(' '.repeat(width));
-        const frame = '\x1b[H' + lines.slice(0, height).map((line) => fit(line, width)).join('\r\n') + '\x1b[0m';
-        process.stdout.write(frame);
+        this.screen.draw(frame(lines, width, height));
     }
 
     dismissSplash() {
@@ -612,7 +162,9 @@ class Tui {
     }
 
     start() {
+        if (this.screen || this.opening) return this.opening;
         this.closed = false;
+        for (const [name, listener] of this.subscriptions) this.manager.on(name, listener);
         this.splash = this.optionsSplash && Boolean(process.stdout.isTTY);
         if (this.splash) {
             this.splashTimer = setTimeout(() => {
@@ -622,15 +174,34 @@ class Tui {
             }, 2400);
             this.splashTimer.unref?.();
         }
-        if (process.stdout.isTTY) process.stdout.write('\x1b[?1049h\x1b[?25l');
-        if (process.stdin.isTTY) process.stdin.setRawMode(true);
-        process.stdin.resume();
-        process.stdin.setEncoding('utf8');
-        process.stdin.on('data', this.boundData);
-        process.stdout.on('resize', this.boundResize);
-        this.renderTimer = setInterval(() => this.render(), 500);
-        this.renderTimer.unref?.();
-        this.render();
+        const events = {
+            input: chunk => { if (!this.closed) this.handleInput(chunk); },
+            resize: () => this.render(),
+            paste: text => {
+                // A pasted shortcut must never act as a dashboard command or confirm a dialog.
+                if (this.closed || !['prompt', 'setup'].includes(this.state.modal?.type)) return;
+                const value = text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '');
+                if (value.trim()) this.handleInput(value);
+            },
+        };
+        const attach = screen => {
+            if (this.closed) return screen.destroy();
+            this.screen = screen;
+            this.renderTimer = setInterval(() => this.render(), 500);
+            this.renderTimer.unref?.();
+            this.render();
+        };
+        if (!this.createScreen && (!process.stdin.isTTY || !process.stdout.isTTY || !nativeSupported())) {
+            return attach(ansiScreen(events));
+        }
+        const open = this.createScreen || openTuiScreen;
+        this.opening = open(events).then(attach, error => {
+            if (this.closed) return;
+            if (this.createScreen) throw error;
+            this.setMessage('OpenTUI unavailable. Using the compatibility renderer.', 'info');
+            attach(ansiScreen(events));
+        }).finally(() => { this.opening = null; });
+        return this.opening;
     }
 
     stop() {
@@ -640,11 +211,10 @@ class Tui {
         if (this.renderTimer) clearInterval(this.renderTimer);
         if (this.pendingRender) clearTimeout(this.pendingRender);
         if (this.messageTimer) clearTimeout(this.messageTimer);
-        process.stdin.removeListener('data', this.boundData);
-        process.stdout.removeListener('resize', this.boundResize);
-        try { if (process.stdin.isTTY) process.stdin.setRawMode(false); } catch {}
-        try { process.stdin.pause(); } catch {}
-        if (process.stdout.isTTY) process.stdout.write('\x1b[?25h\x1b[?1049l\x1b[0m');
+        this.pendingRender = null;
+        for (const [name, listener] of this.subscriptions) this.manager.off(name, listener);
+        this.screen?.destroy();
+        this.screen = null;
     }
 
     openPrompt(modal) {
@@ -676,7 +246,6 @@ class Tui {
                 const saved = await setup.remember(choice);
                 if (this.closed) return;
                 this.state.modal = null;
-                this.lastSetupFrame = null;
                 this.dismissSplash();
                 onSubmit(choice);
                 if (!saved) this.setMessage('Could not save recent choices.', 'error');
@@ -958,17 +527,20 @@ class Tui {
     }
 }
 
+// Keep the synchronous, line-oriented API for terminal snapshots and callers
+// that don't own an interactive screen. It uses the exact same view functions.
+const asLines = view => (...args) => view(...args).map(ansiLine);
 module.exports = {
     Tui,
-    renderDashboard,
-    renderSettings,
-    renderHelp,
-    renderModal,
-    renderBanner,
-    renderSetup,
+    renderDashboard: asLines((snapshot, state, width, height) => frame(dashboard(snapshot, state, width, height), width, height)),
+    renderSettings: asLines(renderSettings),
+    renderHelp: asLines(help),
+    renderModal: asLines(modalView),
+    renderBanner: asLines((width, height = 34) => centered(banner(width, height), width, height)),
+    renderSetup: asLines(renderSetup),
     formatMB,
     formatDuration,
-    statusBadge,
+    statusBadge: key => ansiLine(statusBadge(key)),
     SETTINGS_FIELDS,
     stripAnsi,
 };

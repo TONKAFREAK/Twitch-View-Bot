@@ -163,7 +163,7 @@ test('plain terminal prompt collects pasted proxy lines and returns them for imm
     const output = new PassThrough();
     let printed = '';
     output.on('data', (chunk) => { printed += chunk.toString('utf8'); });
-    const pending = promptQuestion({ input, output, history, channel: '', sessions: 2, proxies: [] });
+    const pending = promptQuestion({ input, output, history, channel: '', sessions: 2, proxies: [], useGPU: false });
     input.write('fixture_channel\n2\nhttp://127.0.0.1:8080\nsocks5://127.0.0.1:1080\n');
     input.end();
     const selection = await pending;

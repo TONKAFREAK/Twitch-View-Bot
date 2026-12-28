@@ -18,7 +18,11 @@
     "chromedriver": "^129.0.0",
     "readline": "^1.3.0",
     "selenium-webdriver": "^4.25.0",
+    "string-width": "7.2.0",
     "twitch-view-bot": "file:",
     "ws": "^8.18.0"
+  },
+  "optionalDependencies": {
+    "@opentui/core": "0.9.19"
   }
 }
