@@ -23,6 +23,7 @@
         confirmRemove: null,
         onboardingStep: 1,
         onboardingChannel: '',
+        onboardingCount: 0,
         recentChoices: [],
         pointerTipTimer: null,
         tooltipTarget: null,
@@ -1444,6 +1445,58 @@
         syncRecentCounts();
     }
 
+    function parseProxyList(raw) {
+        const tokens = String(raw || '').split(/[\s,;]+/).map((item) => item.trim()).filter(Boolean);
+        const seen = new Set();
+        const proxies = [];
+        for (let token of tokens) {
+            if (!/^[a-z0-9+.-]+:\/\//i.test(token)) token = `http://${token}`;
+            const key = token.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            proxies.push(token);
+        }
+        return proxies;
+    }
+
+    function updateOnboardingProxyHint() {
+        const hint = $('#onboarding-proxy-hint');
+        const input = $('#onboarding-proxies');
+        if (!hint || !input) return;
+        const count = Math.max(0, Number(state.onboardingCount) || 0);
+        const proxies = parseProxyList(input.value);
+        const needed = Math.ceil(count / 3);
+        if (!proxies.length) {
+            hint.textContent = count > 0
+                ? `Direct connection: Twitch typically counts about 3 viewers per public IP. Add about ${needed} distinct proxies for ${count} session${count === 1 ? '' : 's'}, or leave empty to use your direct IP.`
+                : 'Optional: paste HTTP/SOCKS proxies now to save them for later.';
+            return;
+        }
+        const capacity = proxies.length * 3;
+        hint.textContent = count > capacity
+            ? `${proxies.length} distinct prox${proxies.length === 1 ? 'y' : 'ies'} · about ${capacity} counted viewers (roughly 3 per IP). Add about ${needed} proxies for ${count} sessions; extra sessions may not count.`
+            : `${proxies.length} distinct prox${proxies.length === 1 ? 'y' : 'ies'} · about ${capacity} counted viewers across those IPs. These sessions will start through them immediately.`;
+    }
+
+    function prepareProxyStep(count) {
+        state.onboardingCount = Math.max(0, Math.floor(Number(count) || 0));
+        state.onboardingStep = 3;
+        const stepText = $('#onboarding-proxy-step-text');
+        if (stepText) {
+            stepText.textContent = `twitch.tv/${state.onboardingChannel} · ${formatNumber(state.onboardingCount)} ${state.onboardingCount === 1 ? 'session' : 'sessions'}`;
+        }
+        renderAvatar(state.onboardingChannel, $('#onboarding-proxy-avatar'));
+        const input = $('#onboarding-proxies');
+        if (input && input.dataset.loaded !== '1') {
+            const saved = configValue('proxies');
+            input.value = Array.isArray(saved) ? saved.join('\n') : '';
+            input.dataset.loaded = '1';
+        }
+        const label = $('#onboarding-start .btn-label');
+        if (label) label.textContent = state.onboardingCount > 0 ? 'Start sessions' : 'Save';
+        updateOnboardingProxyHint();
+    }
+
     function onboardingActive() {
         // A saved channel is a suggestion. Only confirming this launch completes setup.
         return state.onboardingStep !== 0;
@@ -1466,6 +1519,7 @@
         dashboard.hidden = true;
         $('#onboarding-channel-form').hidden = state.onboardingStep !== 1;
         $('#onboarding-count-form').hidden = state.onboardingStep !== 2;
+        $('#onboarding-proxy-form').hidden = state.onboardingStep !== 3;
     }
 
     function bindOnboarding() {
@@ -1484,6 +1538,7 @@
             syncRecentCounts();
         });
         $('#onboarding-count').addEventListener('input', syncRecentCounts);
+        $('#onboarding-proxies').addEventListener('input', updateOnboardingProxyHint);
         $('#onboarding-channel-form').addEventListener('submit', (event) => {
             event.preventDefault();
             const input = $('#onboarding-channel');
@@ -1509,7 +1564,17 @@
             renderOnboarding();
             requestAnimationFrame(() => $('#onboarding-channel').focus());
         });
-        $('#onboarding-count-form').addEventListener('submit', async (event) => {
+        $('#onboarding-proxy-back').addEventListener('click', () => {
+            removeToast(validationToast);
+            state.onboardingStep = 2;
+            renderOnboarding();
+            requestAnimationFrame(() => {
+                const count = $('#onboarding-count');
+                count.focus();
+                count.select?.();
+            });
+        });
+        $('#onboarding-count-form').addEventListener('submit', (event) => {
             event.preventDefault();
             const countInput = $('#onboarding-count');
             const count = countInput.valueAsNumber;
@@ -1520,29 +1585,63 @@
                 return;
             }
             removeToast(validationToast);
+            prepareProxyStep(count);
+            renderOnboarding();
+            requestAnimationFrame(() => $('#onboarding-proxies').focus());
+        });
+        $('#onboarding-proxy-form').addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const proxyInput = $('#onboarding-proxies');
+            const proxies = parseProxyList(proxyInput.value);
+            const check = validateProxyList(proxies);
+            if (!check.ok) {
+                shake(proxyInput);
+                const auth = /Authenticated proxy/.test(check.message || '');
+                validationToast = showToast({
+                    title: 'Check the proxies',
+                    text: auth ? check.message : `Use an address like http://host:port or socks5://host:port. Invalid: ${check.message}`,
+                    kind: 'error',
+                });
+                proxyInput.focus();
+                return;
+            }
+            removeToast(validationToast);
+            const count = Math.max(0, Math.floor(Number(state.onboardingCount) || 0));
+            const channel = state.onboardingChannel;
+            if (!channel) {
+                state.onboardingStep = 1;
+                renderOnboarding();
+                return;
+            }
             const startBtn = $('#onboarding-start');
             if (startBtn.classList.contains('loading')) return;
             const label = $('.btn-label', startBtn);
-            const previousLabel = label.textContent;
             startBtn.classList.add('loading');
-            $('#onboarding-count-form').inert = true;
+            $('#onboarding-proxy-form').inert = true;
             label.textContent = 'Starting';
             try {
-                const channel = state.onboardingChannel;
-                const config = await writeConfig({ channel, sessions: count });
+                const config = await writeConfig({ channel, sessions: count, proxies });
                 const remembered = await rememberChoice(channel, count);
                 state.onboardingStep = 0;
                 applySnapshot({ ...state.snapshot, channel: config.channel || channel, config });
                 if (!remembered) showToast({ title: 'Couldn’t save recent choices on this device' });
-                showToast({ title: 'Channel saved', text: count > 0 ? `Opening ${count} ${count === 1 ? 'session' : 'sessions'} now.` : 'Add sessions whenever you are ready.' });
+                const using = proxies.length
+                    ? ` with ${proxies.length} prox${proxies.length === 1 ? 'y' : 'ies'}`
+                    : ' on your direct connection';
+                showToast({
+                    title: 'Channel saved',
+                    text: count > 0
+                        ? `Opening ${count} ${count === 1 ? 'session' : 'sessions'}${using} now.`
+                        : proxies.length ? `${proxies.length} prox${proxies.length === 1 ? 'y' : 'ies'} saved for later.` : 'Add sessions whenever you are ready.',
+                });
                 if (count > 0) void startInitialSessions(channel, count);
             } catch (err) {
-                shake(countInput);
-                errorToast('Your channel wasn’t saved', err.message || 'Check the local status server and try again.');
+                shake(proxyInput);
+                errorToast('Your setup wasn’t saved', err.message || 'Check the local status server and try again.');
             } finally {
-                $('#onboarding-count-form').inert = false;
+                $('#onboarding-proxy-form').inert = false;
                 startBtn.classList.remove('loading');
-                label.textContent = previousLabel;
+                label.textContent = count > 0 ? 'Start sessions' : 'Save';
             }
         });
     }

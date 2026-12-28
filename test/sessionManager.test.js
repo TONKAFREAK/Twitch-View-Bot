@@ -469,3 +469,18 @@ test('auto-restore closes a dead Chrome and creates a fresh one on the next retr
     assert.equal(env.calls.setupDriver.length, 2);
     await manager.close();
 });
+
+test('changing proxies resets rotation so newly launched sessions use the pasted proxies immediately', async () => {
+    const env = createEnv();
+    const manager = new SessionManager(baseConfig({ proxies: ['http://127.0.0.1:8080', 'socks5://127.0.0.1:1080'] }), env.deps);
+    await manager.addSessions(1);
+    assert.equal(env.calls.setupDriver[0].config.proxy, 'http://127.0.0.1:8080');
+    manager.updateConfig({ proxies: ['socks5://127.0.0.1:2222', 'http://127.0.0.1:3333'] });
+    assert.equal(manager.proxyCursor, 0, 'proxy rotation restarts after a proxy list change');
+    await manager.addSessions(2);
+    assert.equal(env.calls.setupDriver[1].config.proxy, 'socks5://127.0.0.1:2222');
+    assert.equal(env.calls.setupDriver[2].config.proxy, 'http://127.0.0.1:3333');
+    assert.equal(manager.getSessionList()[1].proxy, 'socks5://127.0.0.1:2222');
+    assert.equal(manager.getSessionList()[2].proxy, 'http://127.0.0.1:3333');
+    await manager.close();
+});

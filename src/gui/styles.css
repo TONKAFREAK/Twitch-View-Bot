@@ -1739,6 +1739,33 @@ html[data-window-controls] .onboarding-content {
     line-height: 20px;
 }
 
+.onboarding-optional {
+    margin-left: 4px;
+    color: var(--ink-3);
+    font-size: 12px;
+    font-weight: 400;
+}
+
+.onboarding-proxies {
+    height: auto;
+    min-height: 112px;
+    padding: 10px 12px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    line-height: 1.55;
+    resize: vertical;
+    white-space: pre;
+    overflow-x: auto;
+}
+
+.onboarding-hint {
+    margin-top: 10px;
+    color: var(--ink-3);
+    font-size: 12px;
+    line-height: 1.5;
+    text-align: left;
+}
+
 .onboarding-form .btn {
     width: 100%;
     margin-top: 20px;

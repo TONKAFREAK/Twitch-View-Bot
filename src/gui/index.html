@@ -106,12 +106,29 @@
                             <div class="recent-count-list" id="recent-count-list"></div>
                         </section>
                         <div class="onboarding-actions">
+                            <button class="btn filled lg" id="onboarding-count-next" type="submit">
+                                <span class="btn-label">Continue</span>
+                                <svg class="btn-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow-right"></use></svg>
+                            </button>
+                            <button class="onboarding-back" id="onboarding-back" type="button">Change streamer</button>
+                        </div>
+                    </form>
+                    <form id="onboarding-proxy-form" class="onboarding-form" novalidate hidden>
+                        <h1 class="display onboarding-title">Add proxies</h1>
+                        <p class="onboarding-lead chosen-streamer">
+                            <span class="channel-avatar" id="onboarding-proxy-avatar" aria-hidden="true"></span>
+                            <span id="onboarding-proxy-step-text"></span>
+                        </p>
+                        <label class="field-label" for="onboarding-proxies">Proxies <span class="onboarding-optional">optional</span></label>
+                        <textarea class="field onboarding-proxies" id="onboarding-proxies" name="proxies" rows="5" placeholder="http://host:port&#10;socks5://host:port&#10;One per line or comma-separated" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="onboarding-proxy-hint"></textarea>
+                        <p class="onboarding-hint" id="onboarding-proxy-hint">Paste HTTP/SOCKS proxies to give these sessions separate playback IPs. Leave empty to use your direct connection.</p>
+                        <div class="onboarding-actions">
                             <button class="btn filled lg" id="onboarding-start" type="submit">
                                 <span class="btn-spinner" aria-hidden="true"></span>
                                 <span class="btn-label">Start sessions</span>
                                 <svg class="btn-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow-right"></use></svg>
                             </button>
-                            <button class="onboarding-back" id="onboarding-back" type="button">Change streamer</button>
+                            <button class="onboarding-back" id="onboarding-proxy-back" type="button">Back to count</button>
                         </div>
                     </form>
                 </div>

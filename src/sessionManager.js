@@ -975,8 +975,10 @@ class SessionManager extends EventEmitter {
 
     updateConfig(patch) {
         const previousChannel = this.config.channel;
+        const previousProxies = JSON.stringify(this.config.proxies);
         this.config = normalizeConfig(mergeConfig(this.config, patch));
         if (this.config.channel !== previousChannel) this.resetViewerCount();
+        if (JSON.stringify(this.config.proxies) !== previousProxies) this.proxyCursor = 0;
         this._log('Configuration updated');
         this.emit('config', this.config);
         this.emit('resources', this.getResources());

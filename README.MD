@@ -24,8 +24,9 @@ node src/index.js -gui
 ```
 
 1. Enter a Twitch username or channel URL.
-2. Choose **0** sessions to explore the dashboard without starting playback.
-3. Select **Memory** in the footer to review the estimated usage and set a limit.
+2. Choose the session count, then paste optional HTTP/SOCKS proxies on the **Add proxies** step. Proxies are applied immediately when **Start sessions** launches the batch; leave the box empty to use your direct connection. Existing saved proxies are prefilled for editing.
+3. Choose **0** sessions to explore the dashboard without starting playback.
+4. Select **Memory** in the footer to review the estimated usage and set a limit.
 
 The desktop package uses Electron. On first launch it downloads the runtime if needed. Drag the top bar to move the window. Minimize, maximize, and close sit beside **Settings**. If you skip the desktop package, the launcher falls back to a browser with its own title bar.
 
@@ -40,7 +41,7 @@ Close the desktop window or press **Ctrl+C** in the launching terminal to stop t
 
 ### Choose a streamer
 
-Every launch asks for a streamer and then a session count. Enter a username or Twitch channel link, or select a recent streamer. The second step suggests that streamer's last count, including zero. You can choose another recent count or type a new one before confirming.
+Every launch asks for a streamer and then a session count. Enter a username or Twitch channel link, or select a recent streamer. The second step suggests that streamer's last count, including zero. You can choose another recent count or type a new one before confirming. On desktop, confirming the count opens the **Add proxies** step, where you can paste one HTTP/SOCKS proxy per line or comma-separated; **Start sessions** saves the list and launches the new sessions through those proxies immediately. Leave it empty for a direct connection.
 
 | Interface | Select a recent choice | Change streamer |
 | --- | --- | --- |
