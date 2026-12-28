@@ -34,6 +34,7 @@ class SessionManager extends EventEmitter {
         };
         this.browsers = new Map();
         this.browserCreations = new Map();
+        this.pendingBrowsers = 0;
         this.sessions = new Map();
         this.nextId = 1;
         this.proxyCursor = 0;
@@ -117,11 +118,12 @@ class SessionManager extends EventEmitter {
     estimateMemoryMB() {
         const limits = this.config.limits;
         const nodeRssMB = process.memoryUsage().rss / MB;
-        return Math.round(nodeRssMB + this.browsers.size * limits.browserMemoryMB + this.sessions.size * limits.sessionMemoryMB);
+        return Math.round(nodeRssMB + (this.browsers.size + this.pendingBrowsers) * limits.browserMemoryMB + this.sessions.size * limits.sessionMemoryMB);
     }
 
     getResources() {
         const limits = this.config.limits;
+        const viewer = this.estimateViewerCapacity();
         return {
             nodeRssMB: Math.round(process.memoryUsage().rss / MB),
             estimatedAppMB: this.estimateMemoryMB(),
@@ -132,6 +134,8 @@ class SessionManager extends EventEmitter {
             sessions: this.sessions.size,
             maxSessions: limits.maxSessions,
             browsers: this.browsers.size,
+            egressIps: viewer.egressIps,
+            viewerCapacity: viewer.capacity,
             perSessionMemoryMB: limits.sessionMemoryMB,
             enforceMode: limits.enforceMode,
         };
@@ -167,6 +171,22 @@ class SessionManager extends EventEmitter {
     // with a normal Chrome UA and audible playback) count independently.
     _sessionBrowserKey(proxy, id) {
         return `${this._proxyKey(proxy)}#session-${id}`;
+    }
+
+    // Twitch currently counts roughly three viewers per public IP address per
+    // channel. Each distinct custom proxy (or the direct connection) is one
+    // egress IP; web proxy sites only submit the URL and do not change playback IP.
+    estimateViewerCapacity() {
+        const ips = new Set();
+        for (const session of this.sessions.values()) {
+            if (!session.proxy) {
+                ips.add('direct');
+                continue;
+            }
+            const normalized = normalizeProxyUrl(session.proxy);
+            ips.add(normalized ? normalized.display : session.proxy);
+        }
+        return { sessions: this.sessions.size, egressIps: ips.size, capacity: ips.size * 3 };
     }
 
     canAddSession() {
@@ -261,6 +281,7 @@ class SessionManager extends EventEmitter {
     async addSessions(count = 1, overrides = {}) {
         const result = { added: [], errors: [] };
         const total = Math.max(0, Math.floor(Number(count) || 0));
+        const queue = [];
         for (let i = 0; i < total; i++) {
             if (this.closed) break;
             const admission = this.canAddSession();
@@ -305,52 +326,88 @@ class SessionManager extends EventEmitter {
             this.sessions.set(id, session);
             this.emit('session:add', this.serializeSession(session));
             this._log(`Opening session ${id}${proxy ? ` via ${proxy.display}` : ''}...`);
-            let entry = null;
-            try {
-                entry = await this._ensureBrowser(proxy, session.browserKey);
-                entry.sessions.add(id);
-                await this._runBrowserTask(entry, async () => {
-                    try {
-                        const opened = await this.deps.openSession(entry.driver, {
-                            id,
-                            proxySite: session.proxySite,
-                            channel,
-                            playbackUrl: overrides.playbackUrl || session.playbackUrl,
-                            reuseInitialTab: true,
-                        });
-                        Object.assign(session, opened);
-                        session.channel = channel;
-                        session.proxySite = this._webProxySiteFor(id);
-                        session.browserKey = entry.key;
-                        session.proxy = proxy ? proxy.raw : null;
-                        session.playbackUrl = overrides.playbackUrl || opened.playbackUrl || session.playbackUrl;
-                        session.quality = 'auto';
-                        if (session.status === 'playing') {
-                            session.playSince = this.deps.now();
-                            await this._applySessionControls(session, entry);
-                        }
-                        result.added.push(session);
-                        this._log(`Session ${id} ${session.status.toUpperCase()}: ${session.reason}`);
-                    } catch (err) {
-                        session.status = 'failed';
-                        session.reason = err.message.split('\n')[0];
-                        result.errors.push(session.reason);
-                        this._log(`Session ${id} FAILED: ${session.reason}`, 'error');
-                    }
-                    session.checking = false;
-                    await this._sampleVideoUnlocked(session, entry);
-                });
-            } catch (err) {
-                session.status = 'failed';
-                session.reason = err.message.split('\n')[0];
-                result.errors.push(session.reason);
-                this._log(`Session ${id} FAILED: ${session.reason}`, 'error');
-            }
-            this._emitUpdate(session);
-            this.emit('resources', this.getResources());
+            // Reserve this session's Chrome in the memory estimate immediately;
+            // the worker releases the reservation once Chrome exists.
+            this.pendingBrowsers++;
+            queue.push({ session, proxy });
         }
+        if (queue.length) {
+            const viewer = this.estimateViewerCapacity();
+            if (viewer.sessions > viewer.capacity) {
+                this._log(
+                    `Viewer count note: ${viewer.sessions} session(s) share ${viewer.egressIps} egress IP(s); Twitch typically counts about 3 viewers per public IP (est. max ${viewer.capacity}). Add distinct HTTP/SOCKS proxies in Settings → Proxies for more counted viewers.`,
+                    'warn',
+                );
+            }
+            let next = 0;
+            const concurrency = Math.max(1, Math.min(queue.length, Math.round(Number(this.config.limits.openConcurrency) || 1)));
+            const worker = async () => {
+                while (next < queue.length) {
+                    const item = queue[next++];
+                    await this._openQueuedSession(item.session, item.proxy, overrides, result);
+                }
+            };
+            await Promise.all(Array.from({ length: concurrency }, () => worker()));
+        }
+        result.added.sort((a, b) => a.id - b.id);
         this.emit('summary', { streamer: this.config.channel, counts: summarizeSessions([...this.sessions.values()]) });
         return result;
+    }
+
+    async _openQueuedSession(session, proxy, overrides, result) {
+        const id = session.id;
+        let pending = true;
+        const releasePending = () => {
+            if (!pending) return;
+            pending = false;
+            this.pendingBrowsers = Math.max(0, this.pendingBrowsers - 1);
+        };
+        try {
+            const entry = await this._ensureBrowser(proxy, session.browserKey);
+            releasePending();
+            entry.sessions.add(id);
+            await this._runBrowserTask(entry, async () => {
+                try {
+                    const opened = await this.deps.openSession(entry.driver, {
+                        id,
+                        proxySite: session.proxySite,
+                        channel: session.channel,
+                        playbackUrl: overrides.playbackUrl || session.playbackUrl,
+                        reuseInitialTab: true,
+                    });
+                    Object.assign(session, opened);
+                    session.channel = session.channel || overrides.channel || this.config.channel;
+                    session.proxySite = this._webProxySiteFor(id);
+                    session.browserKey = entry.key;
+                    session.proxy = proxy ? proxy.raw : null;
+                    session.playbackUrl = overrides.playbackUrl || opened.playbackUrl || session.playbackUrl;
+                    session.quality = 'auto';
+                    if (session.status === 'playing') {
+                        session.playSince = this.deps.now();
+                        await this._applySessionControls(session, entry);
+                    }
+                    result.added.push(session);
+                    this._log(`Session ${id} ${session.status.toUpperCase()}: ${session.reason}`);
+                } catch (err) {
+                    session.status = 'failed';
+                    session.reason = err.message.split('\n')[0];
+                    result.errors.push(session.reason);
+                    this._log(`Session ${id} FAILED: ${session.reason}`, 'error');
+                }
+                session.checking = false;
+                await this._sampleVideoUnlocked(session, entry);
+            });
+        } catch (err) {
+            releasePending();
+            session.status = 'failed';
+            session.reason = err.message.split('\n')[0];
+            result.errors.push(session.reason);
+            this._log(`Session ${id} FAILED: ${session.reason}`, 'error');
+        } finally {
+            releasePending();
+        }
+        this._emitUpdate(session);
+        this.emit('resources', this.getResources());
     }
 
     async _applySessionControls(session, browser) {
@@ -388,6 +445,7 @@ class SessionManager extends EventEmitter {
         } else {
             session.quality = 'auto';
         }
+        session.controlsApplied = true;
     }
 
     async _sampleVideoUnlocked(session, browser) {
@@ -437,13 +495,13 @@ class SessionManager extends EventEmitter {
                         this._emitUpdate(session);
                         continue;
                     }
-                    const attempt = (session.recoveryAttempts || 0) + 1;
-                    session.recoveryAttempts = attempt;
-                    session.nextRecoveryAt = now + Math.min(300000, 20000 * Math.pow(2, Math.min(4, attempt - 1)));
                     try {
                         entry = await this._ensureBrowser(normalizeProxyUrl(session.proxy), session.browserKey);
                         entry.sessions.add(session.id);
                     } catch (err) {
+                        const attempt = (session.recoveryAttempts || 0) + 1;
+                        session.recoveryAttempts = attempt;
+                        session.nextRecoveryAt = now + Math.min(300000, 20000 * Math.pow(2, Math.min(4, attempt - 1)));
                         session.status = 'failed';
                         session.reason = `Browser unavailable: ${err.message.split('\n')[0]}`;
                         this._emitUpdate(session);
@@ -461,6 +519,9 @@ class SessionManager extends EventEmitter {
                             if (!session.playSince) session.playSince = this.deps.now();
                             session.recoveryAttempts = 0;
                             session.nextRecoveryAt = 0;
+                            if (!session.controlsApplied) {
+                                await this._applySessionControls(session, entry);
+                            }
                         } else {
                             session.playSince = null;
                         }
@@ -503,6 +564,11 @@ class SessionManager extends EventEmitter {
     // whose tab/opening failed is reopened in a fresh tab (rotating web proxy
     // site). Retries back off up to five minutes so a permanent failure does
     // not spin, and the backoff resets as soon as playback recovers.
+    _isDeadBrowserError(err) {
+        const text = String(err && err.message ? err.message : err || '');
+        return /invalid session id|session deleted|chrome not reachable|disconnected|not connected to devtools|no such window|target window already closed|browser has closed/i.test(text);
+    }
+
     async _autoRecoverFailed(session, entry) {
         if (this.closed || session.recovering) return false;
         if (!session.channel) return false;
@@ -588,6 +654,15 @@ class SessionManager extends EventEmitter {
             session.status = 'failed';
             session.reason = `Auto-restore failed: ${err.message.split('\n')[0]}`;
             this._log(`Auto-restore failed for session ${session.id}: ${err.message.split('\n')[0]}`, 'error');
+            if (entry && this._isDeadBrowserError(err)) {
+                // A crashed/closed Chrome cannot be reused. Drop it so the next
+                // retry creates a fresh browser instead of failing forever.
+                session.handle = null;
+                session.submitted = false;
+                session.playClicked = false;
+                await this._closeBrowser(entry.key).catch(() => {});
+                this._log(`Closed dead Chrome for session ${session.id}; a fresh browser will be created on retry`, 'warn');
+            }
         } finally {
             session.recovering = false;
             session.checking = false;

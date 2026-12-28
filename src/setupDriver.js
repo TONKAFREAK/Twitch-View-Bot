@@ -79,7 +79,17 @@ async function setupDriver(useGPU, config = {}) {
     options.addArguments('--no-default-browser-check');
     options.addArguments('--disable-component-update');
     options.addArguments('--disable-default-apps');
+    options.addArguments('--disable-extensions');
+    options.addArguments('--no-pings');
+    options.addArguments('--disable-breakpad');
+    options.addArguments('--disable-crash-reporter');
+    options.addArguments('--disable-domain-reliability');
+    options.addArguments('--disable-client-side-phishing-detection');
     options.addArguments('--disable-features=Translate,BackForwardCache,MediaRouter,OptimizationHints');
+    if (config.optimizations?.blockImages) {
+        // Skip image decoding/compositing as well as image downloads.
+        options.addArguments('--blink-settings=imagesEnabled=false');
+    }
     try {
         options.excludeSwitches('enable-automation');
     } catch {

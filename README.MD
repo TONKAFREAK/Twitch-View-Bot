@@ -80,10 +80,10 @@ The footer shows **estimated app memory / configured limit**. Actual memory use 
 
 ### Settings
 
-- **Playback** sets the default quality, mute state, and GPU preference. A session can fall back to Auto when a quality is unavailable. Audio-only mode still decodes low-quality video.
-- **Limits** sets the memory budget, estimates per browser and session, and what happens when the estimate exceeds the budget.
-- **Proxies** separates browser connection settings from web proxy sites. Use **Add entry** at the top of either list. Avoid putting credentials in addresses.
-- **Optimizations** controls image, web font, and chat loading.
+- **Playback** sets the default quality, mute state, and GPU preference. A session can fall back to Auto when a quality is unavailable or does not keep playback active. Muting and audio-only still decode video and do not stop Twitch from counting the session.
+- **Limits** sets the memory budget, estimates per browser and session, parallel Chrome launches, and what happens when the estimate exceeds the budget. Every session runs in its own Chrome.
+- **Proxies** separates browser connection settings from web proxy sites. Use **Add entry** at the top of either list. Avoid putting credentials in addresses. Twitch counts roughly **three viewers per public IP per channel** (the exact count varies), so sessions without custom proxies share your direct IP; add one distinct HTTP/SOCKS proxy for every three sessions you want counted. Web proxy sites only submit the channel URL and do not change the playback IP.
+- **Optimizations** controls image, web font, chat, and ad/tracker blocking. Blocking targets images, fonts, chat, and ad hosts only; Twitch GraphQL, Usher, Spade, player stats, and video segments are never blocked so viewer counting stays intact.
 - **Status and checks** shows the check interval and local status URLs.
 
 Changes show a **Saved** toast after confirmation. Press **Enter** or leave a text field to save it. **Escape** reverts an edit.
@@ -154,9 +154,10 @@ The app stores settings in `config.json` in the working directory. Use `--config
 | `limits.memoryLimitMB` | Estimated app memory budget in MB |
 | `limits.sessionMemoryMB`, `limits.browserMemoryMB` | Inputs to the memory estimate |
 | `limits.perSessionHeapMB` | Renderer JavaScript heap cap |
+| `limits.openConcurrency` | Session Chrome launches opened at once (1–8, default 1 = sequential) |
 | `limits.enforceMode` | Reject a new session or close the oldest one |
 | `proxies`, `webProxySites` | Browser connections and web proxy sites |
-| `optimizations` | Image, font, and chat preferences |
+| `optimizations` | Image, font, chat, and ad/tracker blocking preferences |
 | `monitorIntervalMs` | Time between checks in milliseconds |
 | `statusServer.enabled`, `statusServer.port` | Local status service and port. Port `0` selects an available port. |
 
@@ -173,6 +174,9 @@ Keep these endpoints local. Their responses can contain channel names, connectio
 | A session stays **Blocked** | Check the reason in the session pane. If Twitch requires an account or subscription, confirm access on Twitch. |
 | A session stays **Unverified** | Check whether playback is paused, loading, or showing an ad. |
 | The app declines a new session | Select **Memory** and compare the estimate with the configured limit. Close unused sessions if needed. |
+| Sessions are **Playing** but the viewer count stays near 3 | Twitch counts roughly **three viewers per public IP per channel**, and the exact limit varies. Sessions without custom proxies all share your direct IP, and web proxy sites only submit the URL. Add distinct HTTP/SOCKS proxies under **Settings → Proxies** (at least one per three sessions you want counted). `GET /status` reports `resources.egressIps` and `resources.viewerCapacity`, and the activity log warns when sessions exceed the per-IP estimate. |
+| The viewer count takes a while to move | Twitch's PubSub viewer count can lag 60–120 seconds on small channels, and its GraphQL count can update even later. Keep playback running and wait for a newer sample. |
+| Sessions using a custom proxy stall or stay Unverified | A custom proxy must carry all traffic, including video segments. Free public proxies are often slow, rate-limited, or dead; test the proxy on Twitch before assigning a batch. |
 | Chrome exits on Ubuntu | Check `chromedriver.log` for `No usable sandbox!` and review [Chromium’s AppArmor guidance](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md). |
 | The star count is missing | GitHub may be unavailable or rate-limiting requests. The repository link still works. |
 

@@ -67,3 +67,15 @@ test('optimization URL block list trims images/fonts/chat without touching media
     assert.deepEqual(buildBlockedUrls({}), []);
     assert.deepEqual(buildBlockedUrls({ blockImages: false, blockFonts: false, disableChat: false }), []);
 });
+
+test('ad blocking never targets playback, usher, Spade, or player telemetry hosts', () => {
+    const ads = buildBlockedUrls({ blockAds: true });
+    assert.ok(ads.includes('*doubleclick.net*'));
+    assert.ok(ads.includes('*googlesyndication.com*'));
+    assert.ok(ads.includes('*ads.twitch.tv*'));
+    for (const url of ads) {
+        assert.doesNotMatch(url, /gql|integrity|usher|playlist|spade|player\.stats|live-video|m3u8|\.ts\b|\.mp4/i);
+    }
+    assert.deepEqual(buildBlockedUrls({ blockAds: false }), []);
+    assert.deepEqual(buildBlockedUrls({}), []);
+});

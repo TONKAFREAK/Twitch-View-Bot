@@ -23,12 +23,14 @@ const DEFAULT_CONFIG = {
         sessionMemoryMB: 320,
         browserMemoryMB: 180,
         perSessionHeapMB: 256,
+        openConcurrency: 1,
         enforceMode: 'reject',
     },
     optimizations: {
         blockImages: true,
         blockFonts: true,
         disableChat: false,
+        blockAds: true,
     },
     monitorIntervalMs: 30000,
     statusServer: {
@@ -81,12 +83,14 @@ function normalizeConfig(input = {}) {
             sessionMemoryMB: clampNumber(merged.limits?.sessionMemoryMB, DEFAULT_CONFIG.limits.sessionMemoryMB, 16, 16384),
             browserMemoryMB: clampNumber(merged.limits?.browserMemoryMB, DEFAULT_CONFIG.limits.browserMemoryMB, 32, 16384),
             perSessionHeapMB: clampNumber(merged.limits?.perSessionHeapMB, DEFAULT_CONFIG.limits.perSessionHeapMB, 64, 8192),
+            openConcurrency: Math.round(clampNumber(merged.limits?.openConcurrency, DEFAULT_CONFIG.limits.openConcurrency, 1, 8)),
             enforceMode: merged.limits?.enforceMode === 'stop-oldest' ? 'stop-oldest' : 'reject',
         },
         optimizations: {
             blockImages: Boolean(merged.optimizations?.blockImages),
             blockFonts: Boolean(merged.optimizations?.blockFonts),
             disableChat: Boolean(merged.optimizations?.disableChat),
+            blockAds: Boolean(merged.optimizations?.blockAds),
         },
         monitorIntervalMs: Math.round(clampNumber(merged.monitorIntervalMs, DEFAULT_CONFIG.monitorIntervalMs, 5000, 3600000)),
         statusServer: {

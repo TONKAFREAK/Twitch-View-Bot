@@ -340,10 +340,12 @@ const SETTINGS_FIELDS = [
     { path: 'limits.sessionMemoryMB', label: 'RAM estimate per session (MB)', type: 'number', min: 16, group: 'Resource limits' },
     { path: 'limits.browserMemoryMB', label: 'RAM estimate per Chrome (MB)', type: 'number', min: 32, group: 'Resource limits' },
     { path: 'limits.perSessionHeapMB', label: 'Renderer JS heap cap (MB)', type: 'number', min: 64, group: 'Resource limits' },
+    { path: 'limits.openConcurrency', label: 'Parallel Chrome launches (1-8)', type: 'number', min: 1, group: 'Resource limits' },
     { path: 'limits.enforceMode', label: 'When over memory limit', type: 'choice', choices: ['reject', 'stop-oldest'], group: 'Resource limits' },
     { path: 'optimizations.blockImages', label: 'Block images (saves RAM/bandwidth)', type: 'bool', group: 'Optimizations' },
     { path: 'optimizations.blockFonts', label: 'Block web fonts', type: 'bool', group: 'Optimizations' },
     { path: 'optimizations.disableChat', label: 'Disable Twitch chat websocket', type: 'bool', group: 'Optimizations' },
+    { path: 'optimizations.blockAds', label: 'Block ad/tracker hosts (keeps counting telemetry)', type: 'bool', group: 'Optimizations' },
     { path: 'proxies', label: 'Custom HTTP/SOCKS proxies (comma separated)', type: 'list', group: 'Proxies (new sessions)' },
     { path: 'webProxySites', label: 'Web proxy sites (comma separated)', type: 'list', group: 'Proxies (new sessions)' },
     { path: 'monitorIntervalMs', label: 'Playback check interval (ms)', type: 'number', min: 5000, group: 'Monitoring' },
@@ -428,12 +430,12 @@ function renderHelp(width, height) {
         `${paint('HOW VIEWERS ARE COUNTED', COL.cyan)}`,
         '  Each session submits the channel through a rotating web proxy site, then opens the real Twitch',
         '  channel page so playback, integrity checks and telemetry work like a real viewer.',
-        '  Twitch counts every tab whose playback keeps advancing, even from the same machine/IP.',
+        '  Twitch counts roughly three viewers per public IP. Custom proxies give sessions separate playback IPs.',
         '  Paused, blocked or uninitialized tabs are not counted; the monitor reloads stuck sessions.',
         '',
         `${paint('PROXIES & LIMITS', COL.cyan)}`,
-        '  Custom proxies are applied per Chrome instance via --proxy-server. Assignments rotate across',
-        '  sessions; each proxy gets its own Chrome profile/tabs, and empty proxy browsers are closed.',
+        '  Custom proxies are applied per Chrome via --proxy-server, including video segments. Add one',
+        '  distinct proxy per 3 sessions you want counted; web proxy sites only submit the channel URL.',
         '  The memory limit blocks new sessions when the estimated app RAM would exceed your cap.',
         '  Use statusServer + GET /status or GET /events for a live JSON / SSE status stream.',
     ];
@@ -920,7 +922,7 @@ class Tui {
         try {
             const updated = this.manager.updateConfig(patch);
             this.optionsSave?.(updated);
-            this.state.message = `${field.label} updated${['useGPU', 'optimizations.blockImages', 'optimizations.blockFonts', 'optimizations.disableChat', 'limits.perSessionHeapMB', 'statusServer.enabled', 'statusServer.port'].includes(field.path) ? ' (new browsers/sessions or restart may be needed)' : ''}`;
+            this.state.message = `${field.label} updated${['useGPU', 'optimizations.blockImages', 'optimizations.blockFonts', 'optimizations.disableChat', 'optimizations.blockAds', 'limits.perSessionHeapMB', 'limits.openConcurrency', 'statusServer.enabled', 'statusServer.port'].includes(field.path) ? ' (new browsers/sessions or restart may be needed)' : ''}`;
             this.state.messageLevel = 'info';
         } catch (err) {
             this.state.message = `Failed to save: ${err.message}`;

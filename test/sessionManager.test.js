@@ -407,3 +407,65 @@ test('monitoring refreshes sessions, emits summaries, and removeAllSessions clos
     assert.equal(manager.sessions.size, 0);
     await manager.close();
 });
+
+test('estimates counted viewers per egress IP and warns when sessions share one IP', async () => {
+    const env = createEnv();
+    const manager = new SessionManager(baseConfig(), env.deps);
+    const logs = [];
+    manager.on('log', (entry) => logs.push(entry.message));
+    const result = await manager.addSessions(4);
+    assert.equal(result.added.length, 4);
+    assert.deepEqual(manager.estimateViewerCapacity(), { sessions: 4, egressIps: 1, capacity: 3 });
+    assert.equal(manager.getSnapshot().resources.egressIps, 1);
+    assert.equal(manager.getSnapshot().resources.viewerCapacity, 3);
+    assert.ok(logs.some((message) => /4 session\(s\) share 1 egress IP/.test(message)));
+    assert.ok(logs.some((message) => /3 viewers per public IP/.test(message)));
+    await manager.close();
+
+    const env2 = createEnv();
+    const proxied = new SessionManager(baseConfig({ proxies: ['http://127.0.0.1:8080', 'socks5://127.0.0.1:1080'] }), env2.deps);
+    const proxiedLogs = [];
+    proxied.on('log', (entry) => proxiedLogs.push(entry.message));
+    await proxied.addSessions(4);
+    assert.deepEqual(proxied.estimateViewerCapacity(), { sessions: 4, egressIps: 2, capacity: 6 });
+    assert.ok(!proxiedLogs.some((message) => /Viewer count note/.test(message)));
+    await proxied.close();
+});
+
+test('openConcurrency opens session browsers in parallel without exceeding the limit', async () => {
+    const env = createEnv({ setupDelayMs: 30, openDelayMs: 25 });
+    const manager = new SessionManager(baseConfig({ limits: { openConcurrency: 2 } }), env.deps);
+    const result = await manager.addSessions(4);
+    assert.equal(result.added.length, 4);
+    assert.deepEqual(result.added.map((session) => session.id), [1, 2, 3, 4]);
+    assert.equal(env.calls.setupDriver.length, 4);
+    assert.equal(env.calls.maxConcurrentOpens, 2);
+    assert.ok([...manager.sessions.values()].every((session) => session.status === 'playing'));
+    assert.equal(manager.pendingBrowsers, 0);
+    await manager.close();
+});
+
+test('auto-restore closes a dead Chrome and creates a fresh one on the next retry', async () => {
+    const env = createEnv({ statusById: [[1, 'failed']] });
+    const manager = new SessionManager(baseConfig(), env.deps);
+    await manager.addSessions(1);
+    const originalStartAndVerify = manager.deps.startAndVerify;
+    const originalOpen = manager.deps.openSession;
+    manager.deps.startAndVerify = async (driver, session) => {
+        session.status = 'failed';
+        session.reason = 'still failed';
+    };
+    manager.deps.openSession = async () => { throw new Error('invalid session id'); };
+    await manager.refreshAll();
+    assert.equal(manager.sessions.get(1).status, 'failed');
+    assert.equal(manager.browsers.size, 0, 'dead Chrome was closed');
+    assert.equal(manager.sessions.get(1).handle, null);
+    manager.deps.startAndVerify = originalStartAndVerify;
+    manager.deps.openSession = originalOpen;
+    env.advance(60000);
+    await manager.refreshAll();
+    assert.equal(manager.sessions.get(1).status, 'playing');
+    assert.equal(manager.browsers.size, 1, 'a fresh Chrome was created');
+    assert.equal(env.calls.setupDriver.length, 2);
+    await manager.close();
+});

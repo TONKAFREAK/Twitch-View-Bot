@@ -60,6 +60,23 @@ function buildBlockedUrls(optimizations = {}) {
     if (optimizations.disableChat) {
         urls.push('*irc-ws.chat.twitch.tv*');
     }
+    if (optimizations.blockAds) {
+        // Ad/tracker hosts only. Never block gql/usher/spade/player.stats or
+        // video segment hosts: Twitch needs those to count the viewer.
+        urls.push(
+            '*doubleclick.net*',
+            '*googlesyndication.com*',
+            '*amazon-adsystem.com*',
+            '*scorecardresearch.com*',
+            '*imrworldwide.com*',
+            '*twitchads.com*',
+            '*ads.twitch.tv*',
+            '*imasdk.googleapis.com*',
+            '*googletagservices.com*',
+            '*adnxs.com*',
+            '*adsrvr.org*',
+        );
+    }
     return urls;
 }
 

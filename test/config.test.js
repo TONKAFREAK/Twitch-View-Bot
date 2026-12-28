@@ -23,6 +23,10 @@ test('normalizeConfig fills defaults, cleans channel names, and clamps limits', 
     assert.equal(config.optimizations.blockImages, false);
     assert.equal(config.optimizations.blockFonts, true);
     assert.equal(config.optimizations.disableChat, true);
+    assert.equal(config.optimizations.blockAds, true);
+    assert.equal(config.limits.openConcurrency, 1);
+    assert.equal(normalizeConfig({ limits: { openConcurrency: 99 } }).limits.openConcurrency, 8);
+    assert.equal(normalizeConfig({ limits: { openConcurrency: 0 } }).limits.openConcurrency, 1);
     assert.equal(config.statusServer.enabled, true);
     assert.equal(config.statusServer.port, 0);
 });

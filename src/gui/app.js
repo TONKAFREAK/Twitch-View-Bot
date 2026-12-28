@@ -1822,21 +1822,22 @@
                         <input class="slider" type="range" min="512" max="32768" step="256" value="${esc(limits.memoryLimitMB)}" data-slider-path="limits.memoryLimitMB" aria-label="Memory limit in MB">
                     </div>`),
                 settingRow('RAM estimate per session', 'Used for the admission estimate and the resource bar.', fieldHtml('limits.sessionMemoryMB', { type: 'number', value: limits.sessionMemoryMB, min: 16, step: 1 })),
-                settingRow('RAM estimate per Chrome', 'One shared Chrome is used without custom proxies; each custom proxy adds its own Chrome.', fieldHtml('limits.browserMemoryMB', { type: 'number', value: limits.browserMemoryMB, min: 32, step: 1 })),
+                settingRow('RAM estimate per Chrome', 'Every session runs in its own Chrome. This is the estimate used per browser in the memory budget.', fieldHtml('limits.browserMemoryMB', { type: 'number', value: limits.browserMemoryMB, min: 32, step: 1 })),
                 settingRow('Renderer JS heap cap', 'Passed to new Chrome instances as --js-flags max-old-space-size, capping each renderer’s V8 heap in MB.', fieldHtml('limits.perSessionHeapMB', { type: 'number', value: limits.perSessionHeapMB, min: 64, step: 16 })),
+                settingRow('Parallel Chrome launches', 'How many session browsers open at once. 1 is the reliable default; 2–3 makes large batches much faster but can hit a slow proxy site. Launch speed does not change how Twitch counts viewers.', fieldHtml('limits.openConcurrency', { type: 'number', value: limits.openConcurrency, min: 1, max: 8, step: 1 })),
                 settingRow('When the limit is passed', 'Stop oldest closes the oldest session, which lowers the counted viewers. Reject only blocks new sessions.', pillsHtml('limits.enforceMode', ['reject', 'stop-oldest'], limits.enforceMode, { reject: 'Reject new sessions', 'stop-oldest': 'Stop oldest' })),
             ].join(''));
         } else if (topic === 'proxies') {
             html = settingsShell('Proxies', '', [
                 settingRow(
                     'Custom proxies',
-                    'HTTP or SOCKS addresses applied per Chrome instance with --proxy-server and assigned round-robin to new sessions. Usernames and passwords aren’t supported by Chrome’s command line.',
+                    'HTTP or SOCKS addresses applied to the whole Chrome session (page, API calls, and video segments) and assigned round-robin to new sessions. Twitch counts roughly 3 viewers per public IP, so add at least one distinct proxy for every 3 sessions you want counted. Usernames and passwords aren’t supported by Chrome’s command line.',
                     listEditorHtml('proxies', config.proxies, 'e.g. socks5://203.0.113.10:1080'),
                     $('#proxy-recommendations').innerHTML,
                 ),
                 settingRow(
                     'Web proxy sites',
-                    'Rotating sites that receive the channel URL submission before the tab opens the real Twitch page.',
+                    'Sites that receive the channel URL submission before the tab opens the real Twitch page. Submission does not change the playback IP, so these sites do not bypass Twitch’s per-IP counted-viewer limit.',
                     listEditorHtml('webProxySites', config.webProxySites, 'e.g. https://www.croxyproxy.com/'),
                     $('#site-list-trigger').innerHTML,
                 ),
@@ -1847,7 +1848,8 @@
                 settingRow('Block images', 'Blocks PNG, JPEG, GIF, WebP, AVIF, and BMP requests in the browser. Video segments are never blocked.', switchHtml('optimizations.blockImages', 'Block images', opt.blockImages)),
                 settingRow('Block web fonts', 'Blocks WOFF, WOFF2, TTF, OTF, and EOT font downloads in sessions.', switchHtml('optimizations.blockFonts', 'Block web fonts', opt.blockFonts)),
                 settingRow('Disable Twitch chat', 'Blocks the chat websocket. Chat isn’t needed for counting. Open sessions keep their connection until they reload.', switchHtml('optimizations.disableChat', 'Disable Twitch chat', opt.disableChat)),
-                '<p class="settings-footnote">One shared Chrome instance holds all sessions when no custom proxies are set, and an empty proxy Chrome closes as soon as its last session leaves.</p>',
+                settingRow('Block ads and trackers', 'Blocks ad/tracking hosts (DoubleClick, Amazon Ads, scorecards, and similar) while leaving Twitch GraphQL, Usher, Spade, player stats, and video segments untouched so viewer counting is unaffected.', switchHtml('optimizations.blockAds', 'Block ads and trackers', opt.blockAds)),
+                '<p class="settings-footnote">Every session runs in its own Chrome process. Blocking rules apply when a browser or target starts; open sessions keep their current rules until they reload.</p>',
             ].join(''));
         } else {
             const origin = window.location.origin;
