@@ -11,7 +11,7 @@ function printBanner(stream = process.stdout) {
 }
 
 function printStep(setup, output) {
-    if (!setup.channel) {
+    if (setup.stage === 'streamer') {
         output.write(`\n${chalk.bold('Choose a streamer')}\n`);
         if (setup.streamers.length) {
             output.write(`${chalk.dim('Recent streamers')}\n`);
@@ -23,13 +23,23 @@ function printStep(setup, output) {
             });
         }
         output.write(chalk.dim(setup.streamers.length ? 'Enter a name, link or # from the list.\n' : 'Use a Twitch username or link.\n'));
-    } else {
+    } else if (setup.stage === 'count') {
         output.write(`\n${chalk.bold('Set up sessions')}  ${setup.portraits.badge(setup.channel)} twitch.tv/${setup.channel}\n`);
         if (setup.counts.length) {
             const counts = setup.counts.map((n, i) => `${chalk.cyan('#' + (i + 1))} ${n}`);
             output.write(`${chalk.dim('Recent counts')}  ${counts.join('   ')}\n`);
         }
         output.write(chalk.dim('Press Enter for the suggested count or type back to change streamer.\n'));
+    } else {
+        const total = `${setup.count} ${setup.count === 1 ? 'session' : 'sessions'}`;
+        output.write(`\n${chalk.bold('Add proxies')}  ${setup.portraits.badge(setup.channel)} twitch.tv/${setup.channel} · ${total}\n`);
+        if (setup.savedProxies.length) output.write(`${chalk.dim('Saved proxies')}  ${setup.savedProxies.join(', ')}\n`);
+        const needed = Math.ceil(setup.count / 3);
+        const guide = setup.count > 0
+            ? `Paste HTTP/SOCKS proxies (comma or space separated). ~${needed} prox${needed === 1 ? 'y' : 'ies'} for ${setup.count} sessions (Twitch counts ~3 per IP).`
+            : 'Paste HTTP/SOCKS proxies (comma or space separated) to save for later.';
+        output.write(chalk.dim(`${guide}\n`));
+        output.write(chalk.dim(`Proxies start these sessions immediately. Enter keeps ${setup.savedProxies.length ? 'saved proxies' : 'direct connection'}; type none for direct; back edits count.\n`));
     }
 }
 
@@ -38,36 +48,98 @@ async function promptQuestion(options = {}) {
     const setup = await TerminalSetup.open(options);
     await Promise.all(setup.streamers.slice(0, 5).map(row => setup.portraits.load(row.channel)));
     const rl = readline.createInterface({ input, output, crlfDelay: Infinity });
-    rl.on('SIGINT', () => rl.close());
-    function prompt() {
-        if (setup.error) output.write(chalk.red(`${setup.error}\n`));
-        else printStep(setup, output);
-        const label = setup.channel
-            ? chalk.cyanBright(`Number of sessions [${setup.suggestedCount}] › `)
-            : chalk.green('Streamer name › ');
-        if (rl.terminal && !rl.closed) {
-            rl.setPrompt(label);
-            rl.prompt();
-        } else {
-            output.write(label + '\n');
-        }
-    }
-    try {
-        prompt();
-        for await (const line of rl) {
+    return await new Promise((resolve) => {
+        let finished = false;
+        let proxyLines = [];
+        let proxyTimer = null;
+        const stop = (choice) => {
+            if (finished) return;
+            finished = true;
+            clearTimeout(proxyTimer);
+            rl.close();
+            resolve(choice ? {
+                streamer: choice.channel,
+                viewers: choice.count,
+                proxies: choice.proxies,
+                useGPU: options.useGPU,
+            } : null);
+        };
+        const complete = async (choice) => {
+            if (finished) return;
+            finished = true;
+            clearTimeout(proxyTimer);
+            rl.close();
+            let remembered = false;
+            try {
+                remembered = await setup.remember(choice);
+            } catch {}
+            if (!remembered) output.write(chalk.yellow('Could not save recent choices.\n'));
+            resolve({
+                streamer: choice.channel,
+                viewers: choice.count,
+                proxies: choice.proxies,
+                useGPU: options.useGPU,
+            });
+        };
+        const prompt = () => {
+            if (setup.error) output.write(chalk.red(`${setup.error}\n`));
+            else printStep(setup, output);
+            let label;
+            if (setup.stage === 'streamer') label = chalk.green('Streamer name › ');
+            else if (setup.stage === 'count') label = chalk.cyanBright(`Number of sessions [${setup.suggestedCount}] › `);
+            else label = chalk.cyanBright(`Proxies [${setup.savedProxies.length ? 'saved' : 'direct'}] › `);
+            if (rl.terminal && !rl.closed) {
+                rl.setPrompt(label);
+                rl.prompt();
+            } else {
+                output.write(label + '\n');
+            }
+        };
+        const submitLine = async (line) => {
             setup.edit(line);
             const choice = setup.submit();
             if (choice) {
-                if (!await setup.remember(choice)) output.write(chalk.yellow('Could not save recent choices.\n'));
-                return { streamer: choice.channel, viewers: choice.count, useGPU: options.useGPU };
+                await complete(choice);
+                return;
             }
-            if (setup.channel && !setup.error) await setup.portraits.load(setup.channel);
-            prompt();
-        }
-        return null;
-    } finally {
-        rl.close();
-    }
+            // Do not block the prompt loop on portrait lookup; rapid pasted lines
+            // must advance through the stage transitions in order.
+            if (setup.stage === 'count' && !setup.error) void setup.portraits.load(setup.channel);
+            if (!finished) prompt();
+        };
+        rl.on('SIGINT', () => stop(null));
+        rl.on('line', (line) => {
+            if (finished) return;
+            if (setup.stage === 'proxies') {
+                // Buffer rapid lines so pasting a multi-line proxy list in a
+                // terminal submits the whole list instead of the first line.
+                proxyLines.push(line);
+                clearTimeout(proxyTimer);
+                proxyTimer = setTimeout(() => {
+                    const combined = proxyLines.join(', ');
+                    proxyLines = [];
+                    if (!finished) void submitLine(combined);
+                }, 60);
+                return;
+            }
+            void submitLine(line);
+        });
+        rl.on('close', () => {
+            clearTimeout(proxyTimer);
+            if (!finished && proxyLines.length && setup.stage === 'proxies') {
+                const combined = proxyLines.join(', ');
+                proxyLines = [];
+                setup.edit(combined);
+                const choice = setup.submit();
+                if (choice) {
+                    void complete(choice);
+                    return;
+                }
+            }
+            stop(null);
+        });
+        prompt();
+    });
 }
 
 function printSummary(sessions, streamer, twitchViewerCount) {

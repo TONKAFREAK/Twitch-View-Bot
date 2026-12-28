@@ -44,7 +44,7 @@ Close the desktop window or press **Ctrl+C** in the launching terminal to stop t
 
 ### Choose a streamer
 
-Every launch asks for a streamer and then a session count. Enter a username or Twitch channel link, or select a recent streamer. The second step suggests that streamer's last count, including zero. You can choose another recent count or type a new one before confirming. On desktop, confirming the count opens the **Add proxies** step, where you can paste one HTTP/SOCKS proxy per line or comma-separated; **Start sessions** saves the list and launches the new sessions through those proxies immediately. Leave it empty for a direct connection.
+Every launch asks for a streamer, a session count, and proxies, in the desktop window, interactive terminal, and plain console. Enter a username or Twitch channel link, or select a recent streamer. The second step suggests that streamer's last count, including zero. You can choose another recent count or type a new one before confirming. Confirming the count opens the **Add proxies** step: paste HTTP/SOCKS proxies and confirm to save them and launch the new sessions through those proxies immediately. On desktop enter one proxy per line or comma-separate them; terminals accept comma- or space-separated lists and combine pasted multi-line lists. Existing saved proxies are shown and prefilled for editing.
 
 | Interface | Select a recent choice | Change streamer |
 | --- | --- | --- |
@@ -52,9 +52,9 @@ Every launch asks for a streamer and then a session count. Enter a username or T
 | Interactive terminal | Use **↑** or **↓**, then **Enter** | Press **Esc** at the count prompt |
 | Plain console | Type a shortcut like `#1`, then press **Enter** | Type `back` at the count prompt |
 
-In either terminal, press **Enter** at the count prompt to accept the suggested count. A bare number like `6` means six sessions. A shortcut like `#6` selects the sixth entry.
+In either terminal, press **Enter** at the count prompt to accept the suggested count. A bare number like `6` means six sessions. A shortcut like `#6` selects the sixth entry. After the count, the proxy prompt appears: paste a list and press **Enter** to start immediately, leave it empty and press **Enter** to keep saved proxies or use a direct connection, type `none` (or `direct`) to clear saved proxies and use direct, or type `back` (or press **Esc** in the TUI) to return to the count.
 
-The desktop and terminal interfaces share the last 24 distinct streamer and count pairs. To clear this history, close the app and remove `recent-streamers.json` from the `Tonka ViewBot` folder in your system's application data directory (`%APPDATA%` on Windows). The channel in your current configuration can still appear as a suggestion. Browser-only history is separate and depends on the browser profile and local address.
+The desktop and terminal interfaces share the last 24 distinct streamer and count pairs. To clear this history, close the app and remove `recent-streamers.json` from the `Tonka ViewBot` folder in your system's application data directory (`%APPDATA%` on Windows). The channel in your current configuration can still appear as a suggestion. Proxy lists are saved in `config.json`, not in launch history. Browser-only history is separate and depends on the browser profile and local address.
 
 ## Desktop controls
 

@@ -264,13 +264,15 @@ async function main(argv = process.argv.slice(2)) {
         await tui.openSetup({
             channel: manager.config.channel,
             sessions: manager.config.sessions,
-            onSubmit: ({ channel, count }) => {
+            proxies: manager.config.proxies,
+            onSubmit: ({ channel, count, proxies }) => {
                 manager.setChannel(channel);
                 syncViewerMonitor().catch(() => {});
-                manager.updateConfig({ sessions: count });
+                manager.updateConfig({ sessions: count, proxies });
                 try { saveConfig(manager.config, configPath); } catch {}
                 if (count > 0) {
-                    tui.setMessage(`Opening ${count} session(s)...`, 'info', 4000);
+                    const proxyCount = manager.config.proxies.length;
+                    tui.setMessage(proxyCount ? `Opening ${count} session(s) through ${proxyCount} prox${proxyCount === 1 ? 'y' : 'ies'}...` : `Opening ${count} session(s) on direct connection...`, 'info', 4000);
                     manager.addSessions(count).then((res) => {
                         if (res.errors.length) tui.setMessage(res.errors[0], 'error', 7000);
                         else tui.setMessage(`Added ${res.added.length} session(s)`, 'info', 4000);
@@ -289,13 +291,15 @@ async function main(argv = process.argv.slice(2)) {
     const selection = await promptQuestion({
         channel: manager.config.channel,
         sessions: manager.config.sessions,
+        proxies: manager.config.proxies,
         useGPU: manager.config.useGPU,
     });
     if (!selection) {
         await shutdown();
         return;
     }
-    manager.updateConfig({ channel: selection.streamer, sessions: selection.viewers, useGPU: selection.useGPU });
+    manager.updateConfig({ channel: selection.streamer, sessions: selection.viewers, proxies: selection.proxies, useGPU: selection.useGPU });
+    try { saveConfig(manager.config, configPath); } catch {}
     const initialCount = selection.viewers;
     await syncStatusServer();
     await syncViewerMonitor();
@@ -312,6 +316,12 @@ async function main(argv = process.argv.slice(2)) {
         if (manager.sessions.size) printSummary(manager.getSessionList(), manager.config.channel, manager.viewerCount);
     });
     console.log(`Opening ${initialCount} browser session(s) for ${manager.config.channel}.`);
+    const customProxyCount = manager.config.proxies.length;
+    if (customProxyCount) {
+        console.log(chalk.cyan(`Using ${customProxyCount} custom prox${customProxyCount === 1 ? 'y' : 'ies'} for this batch.`));
+    } else if (initialCount > 3) {
+        console.log(chalk.yellow('No custom proxies: Twitch limits counted viewers to about 3 per public IP. Add proxies to count more.'));
+    }
     console.log("Each session submits the channel through a proxy, then keeps real Twitch playback running.");
     if (initialCount > 0) {
         const result = await manager.addSessions(initialCount);

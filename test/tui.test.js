@@ -6,6 +6,7 @@ const {
     renderHelp,
     renderModal,
     renderBanner,
+    renderSetup,
     statusBadge,
     formatMB,
     formatDuration,
@@ -13,6 +14,7 @@ const {
     SETTINGS_FIELDS,
 } = require('../src/tui');
 const { normalizeConfig } = require('../src/config');
+const { TerminalSetup } = require('../src/ui/terminalSetup');
 
 const snapshot = {
     channel: 'fixture_channel',
@@ -208,4 +210,55 @@ test('help, modal, and small formatters render without errors', () => {
     assert.equal(formatMB(512), '512 MB');
     assert.equal(formatDuration(125000), '02:05');
     assert.equal(formatDuration(3725000), '1h 02m');
+});
+
+test('terminal setup renders the Add proxies stage after the session count', async () => {
+    const setup = await TerminalSetup.open({
+        history: { async read() { return []; }, async save() { return true; } },
+        channel: 'fixture',
+        sessions: 20,
+        proxies: ['http://127.0.0.1:8080'],
+    });
+    setup.submit('#1');
+    setup.submit('20');
+    const frame = stripAnsi(renderSetup(setup, 100, 30).join('\n'));
+    assert.match(frame, /Add proxies/);
+    assert.match(frame, /fixture/);
+    assert.match(frame, /20 sessions/);
+    assert.match(frame, /Proxies/);
+    assert.match(frame, /http:\/\/127\.0\.0\.1:8080/);
+    assert.match(frame, /~7 proxies for 20 sessions/);
+});
+
+test('TUI setup input accepts pasted proxy lines and submits them with the choice', async () => {
+    const { EventEmitter } = require('node:events');
+    const { Tui } = require('../src/tui');
+    const manager = new EventEmitter();
+    manager.config = normalizeConfig({ channel: 'fixture_channel' });
+    const setup = await TerminalSetup.open({
+        history: { async read() { return []; }, async save() { return true; } },
+        channel: '',
+        sessions: 2,
+        proxies: [],
+    });
+    const picked = [];
+    const tui = new Tui(manager, { configPath: 'config.json' });
+    tui.scheduleRender = () => {};
+    tui.state.modal = { type: 'setup', setup, onSubmit: (choice) => picked.push(choice) };
+    await tui.handleSetupInput('fixture_channel');
+    await tui.handleSetupInput('\r');
+    assert.equal(setup.stage, 'count');
+    await tui.handleSetupInput('2');
+    await tui.handleSetupInput('\r');
+    assert.equal(setup.stage, 'proxies');
+    await tui.handleSetupInput('\x1b[200~http://127.0.0.1:8080\r\nsocks5://127.0.0.1:1080\x1b[201~');
+    assert.equal(picked.length, 0);
+    assert.match(setup.value, /http:\/\/127\.0\.0\.1:8080 socks5:\/\/127\.0\.0\.1:1080/);
+    await tui.handleSetupInput('\r');
+    assert.equal(picked.length, 1);
+    assert.deepEqual(picked[0], {
+        channel: 'fixture_channel',
+        count: 2,
+        proxies: ['http://127.0.0.1:8080', 'socks5://127.0.0.1:1080'],
+    });
 });

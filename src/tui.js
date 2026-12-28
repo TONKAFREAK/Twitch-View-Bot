@@ -250,7 +250,9 @@ function renderSetup(setup, width, height) {
         banner.push(red(line), red(discord));
     }
     if (height < banner.length + 10) banner = [red('TONKA'), red(discord)];
-    const counting = Boolean(setup.channel);
+    const stage = setup.stage || (setup.channel ? (setup.count != null ? 'proxies' : 'count') : 'streamer');
+    const proxyStep = stage === 'proxies';
+    const counting = stage === 'count';
     const options = setup.options;
     const badge = channel => {
         // The regular TUI redraw picks up the photo without holding up typing.
@@ -258,17 +260,35 @@ function renderSetup(setup, width, height) {
         return setup.portraits.badge(channel);
     };
     const cursor = setup.busy ? '' : paint('█', COL.cyan);
-    const label = counting ? 'Number of sessions' : 'Streamer name';
+    const label = proxyStep ? 'Proxies' : counting ? 'Number of sessions' : 'Streamer name';
+    const title = proxyStep ? 'Add proxies' : counting ? 'Set up sessions' : 'Choose a streamer';
+    const lead = proxyStep
+        ? `${badge(setup.channel)} twitch.tv/${setup.channel} · ${setup.count} ${setup.count === 1 ? 'session' : 'sessions'}`
+        : counting ? `${badge(setup.channel)} twitch.tv/${setup.channel}` : dim('Use a Twitch username or link.');
     const value = setup.selected >= 0 ? String(options[setup.selected]) : setup.value;
     const room = Math.max(2, w - label.length - 5);
-    const input = value.length > room ? '…' + value.slice(1 - room) : value || (counting ? dim(String(setup.suggestedCount)) : '');
+    let input;
+    if (proxyStep) {
+        const suggestion = setup.savedProxies.length ? setup.savedProxies.join(', ') : 'direct connection';
+        input = value
+            ? (value.length > room ? '…' + value.slice(1 - room) : value)
+            : dim(suggestion.length > room ? suggestion.slice(0, Math.max(1, room - 1)) + '…' : suggestion);
+    } else {
+        input = value.length > room ? '…' + value.slice(1 - room) : value || (counting ? dim(String(setup.suggestedCount)) : '');
+    }
     const lines = [
-        bold(paint(counting ? 'Set up sessions' : 'Choose a streamer', COL.white)),
-        counting ? `${badge(setup.channel)} twitch.tv/${setup.channel}` : dim('Use a Twitch username or link.'),
+        bold(paint(title, COL.white)),
+        lead,
         '',
         `${label}  ${paint('›', COL.cyan)} ${input}${cursor}`,
     ];
-    if (options.length) {
+    if (proxyStep) {
+        const total = Math.max(0, Number(setup.count) || 0);
+        const needed = Math.ceil(total / 3);
+        lines.push('');
+        lines.push(dim(fit('Pasted proxies start these sessions immediately.', w)));
+        lines.push(dim(fit(total > 0 ? `~${needed} prox${needed === 1 ? 'y' : 'ies'} for ${total} sessions (Twitch counts ~3 per IP).` : 'Proxies are saved for later sessions.', w)));
+    } else if (options.length) {
         lines.push('');
         const size = Math.max(1, Math.min(5, height - banner.length - 9));
         const start = Math.max(0, Math.min(setup.selected - size + 1, options.length - size));
@@ -288,7 +308,9 @@ function renderSetup(setup, width, height) {
         }
     }
     const nav = options.length ? '↑↓ select   ' : '';
-    const hint = counting ? 'Enter confirm   Esc change streamer' : 'Enter continue';
+    const hint = proxyStep
+        ? (setup.savedProxies.length ? 'Enter keep saved   none=direct   Esc back' : 'Enter direct connection   Esc back')
+        : counting ? 'Enter confirm   Esc change streamer' : 'Enter continue';
     lines.push('', setup.error ? paint(setup.error, COL.red) : dim(setup.busy ? 'Saving…' : nav + hint));
     const rows = [...banner, '', ...lines.map(line => pad + fit(line, w))];
     const top = Math.max(0, Math.floor((height - rows.length) / 2));
@@ -434,8 +456,9 @@ function renderHelp(width, height) {
         '  Paused, blocked or uninitialized tabs are not counted; the monitor reloads stuck sessions.',
         '',
         `${paint('PROXIES & LIMITS', COL.cyan)}`,
-        '  Custom proxies are applied per Chrome via --proxy-server, including video segments. Add one',
-        '  distinct proxy per 3 sessions you want counted; web proxy sites only submit the channel URL.',
+        '  Paste custom proxies in the launch prompt or Settings. They are applied per Chrome via',
+        '  --proxy-server, including video segments. Add one distinct proxy per 3 sessions you want counted;',
+        '  web proxy sites only submit the channel URL.',
         '  The memory limit blocks new sessions when the estimated app RAM would exceed your cap.',
         '  Use statusServer + GET /status or GET /events for a live JSON / SSE status stream.',
     ];
@@ -663,8 +686,11 @@ class Tui {
         } else if (text === '\x15') {
             setup.edit('');
         } else if (!text.startsWith('\x1b')) {
-            const printable = text.replace(/[\x00-\x1f\x7f-\x9f]/g, '');
-            if (printable) setup.edit((setup.value + printable).slice(0, 512));
+            const printable = text.replace(/[\r\n\t]+/g, ' ').replace(/[\x00-\x1f\x7f-\x9f]/g, '');
+            if (printable) {
+                const limit = setup.stage === 'proxies' ? 8192 : 512;
+                setup.edit((setup.value + printable).slice(0, limit));
+            }
         }
         this.scheduleRender();
     }

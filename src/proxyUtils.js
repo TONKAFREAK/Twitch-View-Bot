@@ -32,4 +32,41 @@ function redactProxy(raw) {
     return proxy ? proxy.display : String(raw || '');
 }
 
-module.exports = { normalizeProxyUrl, redactProxy, SUPPORTED_SCHEMES };
+function parseProxyList(raw) {
+    const parts = Array.isArray(raw) ? raw : String(raw || '').split(/[\s,;]+/);
+    const proxies = [];
+    for (const part of parts) {
+        const value = String(part || '').trim();
+        if (!value) continue;
+        proxies.push(/^[a-z0-9+.-]+:\/\//i.test(value) ? value : `http://${value}`);
+    }
+    return proxies;
+}
+
+function validateProxyList(values) {
+    const proxies = [];
+    const seen = new Set();
+    for (const raw of Array.isArray(values) ? values : []) {
+        const value = String(raw || '').trim();
+        if (!value) continue;
+        const withScheme = /^[a-z0-9+.-]+:\/\//i.test(value) ? value : `http://${value}`;
+        const normalized = normalizeProxyUrl(withScheme);
+        if (!normalized) return { ok: false, error: `Invalid proxy "${value}".` };
+        if (normalized.hasCredentials) {
+            return { ok: false, error: `Authenticated proxy ${value} is not supported. Use an IP-whitelisted proxy.` };
+        }
+        if (seen.has(normalized.display)) continue;
+        seen.add(normalized.display);
+        proxies.push(withScheme);
+    }
+    return { ok: true, proxies };
+}
+
+function proxySelection(text, savedProxies = []) {
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return validateProxyList(savedProxies);
+    if (/^(?:none|direct|-)$/i.test(trimmed)) return { ok: true, proxies: [] };
+    return validateProxyList(parseProxyList(trimmed));
+}
+
+module.exports = { normalizeProxyUrl, redactProxy, parseProxyList, validateProxyList, proxySelection, SUPPORTED_SCHEMES };
