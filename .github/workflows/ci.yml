@@ -19,7 +19,9 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      - name: Install dependencies without running package scripts
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
       - name: Check dashboard syntax
         run: node --check src/gui/app.js
-      - name: Test startup prompts and recent choices
-        run: node --test test/terminalSetup.test.js
+      - name: Test startup prompts and terminal views
+        run: node --test test/terminalSetup.test.js test/tui.test.js
