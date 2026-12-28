@@ -1,5 +1,8 @@
 # Tonka ViewBot
 
+> [!WARNING]
+> **Proxies are required to send more than 3 viewers.** This app only works for sending more than 3 viewers with proxies. Without proxies, the maximum it can send is **3 counted viewers** because Twitch limits counted viewers to about **3 per public IP**. All sessions without proxies share your direct IP. Add distinct HTTP/SOCKS proxies (roughly one per 3 sessions) on the **Add proxies** step at launch or in **Settings → Proxies**.
+
 A local dashboard for monitoring Twitch playback sessions. Select a square in the heatmap to see what its browser tab is doing, when it was last checked, and how much video it has decoded.
 
 [Quick start](#quick-start) · [Desktop controls](#desktop-controls) · [Terminal shortcuts](#terminal-shortcuts) · [Troubleshooting](#troubleshooting) · [Discord](https://discord.gg/HVpmQWMs8F)
@@ -24,7 +27,7 @@ node src/index.js -gui
 ```
 
 1. Enter a Twitch username or channel URL.
-2. Choose the session count, then paste optional HTTP/SOCKS proxies on the **Add proxies** step. Proxies are applied immediately when **Start sessions** launches the batch; leave the box empty to use your direct connection. Existing saved proxies are prefilled for editing.
+2. Choose the session count, then paste HTTP/SOCKS proxies on the **Add proxies** step. Distinct proxies are required to count more than **3 viewers** because Twitch limits counted viewers to about 3 per public IP; without proxies the app can send at most 3. Proxies are applied immediately when **Start sessions** launches the batch. Existing saved proxies are prefilled for editing.
 3. Choose **0** sessions to explore the dashboard without starting playback.
 4. Select **Memory** in the footer to review the estimated usage and set a limit.
 
