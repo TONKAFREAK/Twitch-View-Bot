@@ -195,8 +195,11 @@ class SessionManager extends EventEmitter {
             return { ok: false, reason: `Session limit reached (${limits.maxSessions})` };
         }
         const proxy = this._peekProxy();
-        if (proxy && proxy.hasCredentials) {
-            return { ok: false, reason: `Authenticated proxy ${proxy.display} is not supported by Chrome CLI; use an IP-whitelisted proxy` };
+        if (proxy && proxy.hasCredentials && !['http', 'https'].includes(proxy.scheme)) {
+            return {
+                ok: false,
+                reason: `Authenticated ${proxy.scheme.toUpperCase()} proxies are not supported; use an HTTP proxy or an IP-whitelisted SOCKS proxy`,
+            };
         }
         const estimatedMB = this.estimateMemoryMB() + limits.sessionMemoryMB + limits.browserMemoryMB;
         if (estimatedMB > limits.memoryLimitMB) {
@@ -225,7 +228,7 @@ class SessionManager extends EventEmitter {
             const label = proxy ? `proxy ${proxy.display}` : 'direct connection';
             this._log(`Starting Chrome (${label})...`);
             const driver = await this.deps.setupDriver(this.config.useGPU, {
-                proxy: proxy ? proxy.chromeArg : null,
+                proxy: proxy ? (proxy.hasCredentials ? proxy.authUrl : proxy.chromeArg) : null,
                 optimizations: this.config.optimizations,
                 limits: this.config.limits,
             });
@@ -856,8 +859,11 @@ class SessionManager extends EventEmitter {
         if (!session) return { ok: false, reason: `Session ${id} not found` };
         const targetProxy = proxyRaw ? normalizeProxyUrl(proxyRaw) : null;
         if (proxyRaw && !targetProxy) return { ok: false, reason: `Invalid proxy "${proxyRaw}" (use http://host:port or socks5://host:port)` };
-        if (targetProxy && targetProxy.hasCredentials) {
-            return { ok: false, reason: `Authenticated proxy ${targetProxy.display} is not supported by Chrome CLI; use an IP-whitelisted proxy` };
+        if (targetProxy && targetProxy.hasCredentials && !['http', 'https'].includes(targetProxy.scheme)) {
+            return {
+                ok: false,
+                reason: `Authenticated ${targetProxy.scheme.toUpperCase()} proxies are not supported; use an HTTP proxy or an IP-whitelisted SOCKS proxy`,
+            };
         }
         const newKey = this._sessionBrowserKey(targetProxy, id);
         if (newKey === session.browserKey) return { ok: true, proxy: session.proxy, unchanged: true };

@@ -130,10 +130,13 @@ test('proxy step accepts pasted and saved proxies, clears, validates, and goes b
         proxies: ['socks5://127.0.0.1:1080'],
     });
 
-    setup.submit('http://user:pass@127.0.0.1:8080');
-    assert.match(setup.error, /Authenticated proxy/);
+    setup.submit('socks5://user:pass@127.0.0.1:1080');
+    assert.match(setup.error, /Authenticated SOCKS/);
     setup.submit('not-a-proxy');
     assert.match(setup.error, /Invalid proxy/);
+
+    const authenticated = setup.submit('203.0.113.5:6014:user:pass, http://user:pass@203.0.113.6:8080');
+    assert.deepEqual(authenticated.proxies, ['203.0.113.5:6014:user:pass', 'http://user:pass@203.0.113.6:8080']);
 
     const pasted = setup.submit('127.0.0.1:8080, socks5://127.0.0.1:1080\nhttp://127.0.0.1:8080');
     assert.deepEqual(pasted, {
