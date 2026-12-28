@@ -1450,7 +1450,7 @@
         const seen = new Set();
         const proxies = [];
         for (let token of tokens) {
-            if (!/^[a-z0-9+.-]+:\/\//i.test(token)) token = `http://${token}`;
+            if (!/^[a-z0-9+.-]+:\/\//i.test(token) && !/^[^:\s/]+:\d+:[^:\s]+:.+$/.test(token)) token = `http://${token}`;
             const key = token.toLowerCase();
             if (seen.has(key)) continue;
             seen.add(key);
@@ -1596,7 +1596,7 @@
             const check = validateProxyList(proxies);
             if (!check.ok) {
                 shake(proxyInput);
-                const auth = /Authenticated proxy/.test(check.message || '');
+                const auth = /Authenticated /.test(check.message || '');
                 validationToast = showToast({
                     title: 'Check the proxies',
                     text: auth ? check.message : `Use an address like http://host:port or socks5://host:port. Invalid: ${check.message}`,
@@ -1716,13 +1716,20 @@
             const value = String(raw || '').trim();
             if (!value) continue;
             let normalized = value;
-            if (!/^[a-z0-9+.-]+:\/\//i.test(normalized)) normalized = `http://${normalized}`;
+            const authMatch = value.match(/^([^:\s/]+):(\d+):([^:\s]+):(.+)$/);
+            if (authMatch && !/^[a-z0-9+.-]+:\/\//i.test(value)) {
+                normalized = `http://${encodeURIComponent(authMatch[3])}:${encodeURIComponent(authMatch[4])}@${authMatch[1]}:${authMatch[2]}`;
+            } else if (!/^[a-z0-9+.-]+:\/\//i.test(normalized)) {
+                normalized = `http://${normalized}`;
+            }
             let url;
             try { url = new URL(normalized); } catch { return { ok: false, message: value }; }
             if (!['http:', 'https:', 'socks4:', 'socks5:'].includes(url.protocol) || !url.hostname || !url.port) {
                 return { ok: false, message: value };
             }
-            if (url.username || url.password) return { ok: false, message: `Authenticated proxy ${value} is not supported. Use an IP-whitelisted proxy.` };
+            if ((url.username || url.password) && !['http:', 'https:'].includes(url.protocol)) {
+                return { ok: false, message: `Authenticated ${url.protocol.replace(':', '').toUpperCase()} proxies are not supported. Use an HTTP proxy or an IP-whitelisted SOCKS proxy.` };
+            }
         }
         return { ok: true };
     }
@@ -1930,8 +1937,8 @@
             html = settingsShell('Proxies', '', [
                 settingRow(
                     'Custom proxies',
-                    'HTTP or SOCKS addresses applied to the whole Chrome session (page, API calls, and video segments) and assigned round-robin to new sessions. Twitch counts roughly 3 viewers per public IP, so add at least one distinct proxy for every 3 sessions you want counted. Usernames and passwords aren’t supported by Chrome’s command line.',
-                    listEditorHtml('proxies', config.proxies, 'e.g. socks5://203.0.113.10:1080'),
+                    'HTTP or SOCKS addresses applied to the whole Chrome session (page, API calls, and video segments) and assigned round-robin to new sessions. HTTP/HTTPS proxies can use username and password (host:port:user:pass or http://user:pass@host:port); authenticated SOCKS is not supported. Twitch counts roughly 3 viewers per public IP, so add at least one distinct proxy for every 3 sessions you want counted.',
+                    listEditorHtml('proxies', config.proxies, 'e.g. host:port:user:pass or socks5://203.0.113.10:1080'),
                     $('#proxy-recommendations').innerHTML,
                 ),
                 settingRow(

@@ -3,6 +3,7 @@ const chrome = require('selenium-webdriver/chrome');
 const fs = require('fs');
 const path = require('path');
 const { normalizeProxyUrl } = require('./proxyUtils');
+const { startAuthProxyRelay } = require('./authProxyRelay');
 
 let normalUserAgentPromise = null;
 
@@ -103,8 +104,14 @@ async function setupDriver(useGPU, config = {}) {
     }
 
     const proxy = normalizeProxyUrl(config.proxy);
+    let proxyRelay = null;
     if (proxy) {
-        options.addArguments(`--proxy-server=${proxy.chromeArg}`);
+        let chromeProxy = proxy.chromeArg;
+        if (proxy.hasCredentials) {
+            proxyRelay = await startAuthProxyRelay(proxy);
+            chromeProxy = proxyRelay.url;
+        }
+        options.addArguments(`--proxy-server=${chromeProxy}`);
         // Route even loopback traffic through the configured proxy so local
         // proxy tests and localhost targets use the injected proxy as well.
         options.addArguments('--proxy-bypass-list=<-loopback>');
@@ -139,6 +146,7 @@ async function setupDriver(useGPU, config = {}) {
     try {
         driver = await buildChrome(options, service);
     } catch (error) {
+        if (proxyRelay) await proxyRelay.close().catch(() => {});
         error.message += `\nChromeDriver startup log: ${logPath}`;
         let log = '';
         try {
@@ -150,6 +158,13 @@ async function setupDriver(useGPU, config = {}) {
             error.message += '\nChrome could not initialize its sandbox. On Ubuntu with Selenium-managed Chrome, run: bash scripts/allow-selenium-chrome.sh (see README.MD).';
         }
         throw error;
+    }
+
+    if (proxyRelay) {
+        const quit = driver.quit.bind(driver);
+        driver.quit = async () => {
+            try { await quit(); } finally { await proxyRelay.close().catch(() => {}); }
+        };
     }
 
     return driver;

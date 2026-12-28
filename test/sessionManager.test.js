@@ -249,11 +249,28 @@ test('custom proxies get one browser each and empty proxy browsers are closed', 
 
     const env2 = createEnv();
     const authManager = new SessionManager(baseConfig({ proxies: ['http://user:pass@203.0.113.5:8080'] }), env2.deps);
-    const rejected = await authManager.addSessions(1);
-    assert.equal(rejected.added.length, 0);
-    assert.match(rejected.errors[0], /Authenticated proxy/);
-    assert.equal(env2.calls.setupDriver.length, 0);
+    const authenticated = await authManager.addSessions(1);
+    assert.equal(authenticated.added.length, 1);
+    assert.equal(env2.calls.setupDriver[0].config.proxy, 'http://user:pass@203.0.113.5:8080');
+    assert.equal(authManager.getSessionList()[0].proxyLabel, 'http://203.0.113.5:8080');
     await authManager.close();
+
+    const env3 = createEnv();
+    const colonManager = new SessionManager(baseConfig({ proxies: ['203.0.113.5:6014:user:pass'] }), env3.deps);
+    const colonResult = await colonManager.addSessions(1);
+    assert.equal(colonResult.added.length, 1);
+    assert.equal(env3.calls.setupDriver[0].config.proxy, 'http://user:pass@203.0.113.5:6014');
+    assert.equal(colonManager.getSessionList()[0].proxy, '203.0.113.5:6014:user:pass');
+    assert.equal(colonManager.getSessionList()[0].proxyLabel, 'http://203.0.113.5:6014');
+    await colonManager.close();
+
+    const env4 = createEnv();
+    const socksAuth = new SessionManager(baseConfig({ proxies: ['socks5://user:pass@203.0.113.5:1080'] }), env4.deps);
+    const rejected = await socksAuth.addSessions(1);
+    assert.equal(rejected.added.length, 0);
+    assert.match(rejected.errors[0], /Authenticated SOCKS/);
+    assert.equal(env4.calls.setupDriver.length, 0);
+    await socksAuth.close();
 });
 
 test('applies and modifies per-session quality, mute, and audio-only controls', async () => {
@@ -321,9 +338,9 @@ test('a running session can be moved to a custom proxy and back to direct mid-ru
     assert.equal(manager.browsers.size, 1, 'empty proxy Chrome instance is released');
     assert.deepEqual(env.calls.quit, [1, 2]);
 
-    const bad = await manager.updateSessionProxy(1, 'http://user:pass@203.0.113.9:8080');
+    const bad = await manager.updateSessionProxy(1, 'socks5://user:pass@203.0.113.9:1080');
     assert.equal(bad.ok, false);
-    assert.match(bad.reason, /Authenticated proxy/);
+    assert.match(bad.reason, /Authenticated SOCKS/);
     const invalid = await manager.updateSessionProxy(1, 'not a proxy');
     assert.equal(invalid.ok, false);
     const missing = await manager.updateSessionProxy(99, null);
