@@ -1717,7 +1717,10 @@
             if (!value) continue;
             let normalized = value;
             const authMatch = value.match(/^([^:\s/]+):(\d+):([^:\s]+):(.+)$/);
-            if (authMatch && !/^[a-z0-9+.-]+:\/\//i.test(value)) {
+            const schemeAuth = value.match(/^([a-z][a-z0-9+.-]*):\/\/([^:\s/]+):(\d+):([^:\s]+):(.+)$/i);
+            if (schemeAuth) {
+                normalized = `${schemeAuth[1]}://${encodeURIComponent(schemeAuth[4])}:${encodeURIComponent(schemeAuth[5])}@${schemeAuth[2]}:${schemeAuth[3]}`;
+            } else if (authMatch && !/^[a-z0-9+.-]+:\/\//i.test(value)) {
                 normalized = `http://${encodeURIComponent(authMatch[3])}:${encodeURIComponent(authMatch[4])}@${authMatch[1]}:${authMatch[2]}`;
             } else if (!/^[a-z0-9+.-]+:\/\//i.test(normalized)) {
                 normalized = `http://${normalized}`;
