@@ -23,8 +23,7 @@ function ansiLine(parts) {
     return line + '\x1b[0m';
 }
 
-function ansiScreen({ input, resize }) {
-    const { stdin, stdout } = process;
+function ansiScreen({ input, resize }, { stdin, stdout } = process) {
     const wasRaw = stdin.isRaw;
     const decoder = new StringDecoder('utf8');
     const onData = chunk => {
@@ -39,9 +38,11 @@ function ansiScreen({ input, resize }) {
     return {
         get width() { return stdout.columns || 110; },
         get height() { return stdout.rows || 34; },
-        draw(lines) {
-            const frame = '\x1b[H' + lines.map(ansiLine).join('\r\n');
-            if (frame !== previous) stdout.write(frame);
+        draw(lines, repaint = false) {
+            // Address rows directly. A newline after a full-width row can
+            // advance twice in a wrapping terminal and scroll away row one.
+            const frame = lines.map((parts, i) => '\x1b[' + (i + 1) + ';1H' + ansiLine(parts)).join('') + '\x1b[H';
+            if (repaint || frame !== previous) stdout.write(frame);
             previous = frame;
         },
         destroy() {
@@ -65,7 +66,7 @@ function keySequence(key) {
 
 // OpenTUI owns the alternate screen, input parser, resize events and diffing.
 // Keep one text node per row so changing a clock doesn't rebuild the dashboard.
-function bindOpenTui(core, renderer, { input, paste, resize }) {
+function bindOpenTui(core, renderer, { input, paste, resize }, session) {
     const { BoxRenderable, TextRenderable, StyledText, TextAttributes, ImageRenderable, RGBA } = core;
     const surface = new BoxRenderable(renderer, {
         id: 'terminal', width: '100%', height: '100%', flexDirection: 'column',
@@ -80,13 +81,20 @@ function bindOpenTui(core, renderer, { input, paste, resize }) {
     };
     const onKey = key => input(keySequence(key));
     const onPaste = event => paste(new TextDecoder().decode(event.bytes));
+    const repaintScreen = () => {
+        if (renderer.isDestroyed) return;
+        if (session) session.repaint = true;
+        renderer.requestRender();
+    };
     renderer.keyInput.on('keypress', onKey);
     renderer.keyInput.on('paste', onPaste);
     renderer.on('resize', resize);
+    renderer.on('focus', repaintScreen);
     renderer.once('destroy', () => {
         renderer.keyInput.off('keypress', onKey);
         renderer.keyInput.off('paste', onPaste);
         renderer.off('resize', resize);
+        renderer.off('focus', repaintScreen);
     });
 
     function updateRow(parts, y) {
@@ -127,7 +135,8 @@ function bindOpenTui(core, renderer, { input, paste, resize }) {
     return {
         get width() { return renderer.width; },
         get height() { return renderer.height; },
-        draw(lines) {
+        idle: () => renderer.idle(),
+        draw(lines, repaint = false) {
             if (renderer.isDestroyed) return;
             while (rows.length > lines.length) {
                 const last = rows.pop();
@@ -135,6 +144,7 @@ function bindOpenTui(core, renderer, { input, paste, resize }) {
                 last.text.destroy();
             }
             lines.forEach(updateRow);
+            if (repaint) repaintScreen();
         },
         destroy() { renderer.destroy(); },
     };
@@ -145,18 +155,43 @@ function nativeSupported() {
     return (major > 26 || (major === 26 && minor >= 4)) && isBuiltin('node:ffi');
 }
 
-async function openTuiScreen(events) {
+async function openTuiScreen(events, { stdin, stdout } = process) {
     // Core's ESM graph is asynchronous. Do not load it on the GUI or plain CLI path.
     const core = await import('@opentui/core');
-    const renderer = await core.createCliRenderer({
-        screenMode: 'alternate-screen', backgroundColor: color.page,
-        consoleMode: 'disabled', useMouse: false, useKittyKeyboard: null,
-        exitOnCtrlC: false, exitSignals: [],
-    });
+    // A native child can write to the console without touching Node's streams.
+    // A normal requestRender() then emits only differences from a stale frame.
+    // Force presentation through OpenTUI's output queue, retaining its ordering,
+    // backpressure and synchronized writes. Never race it with a raw clear.
+    class TerminalSession extends core.NativeSession {
+        repaint = false;
+        render(force, frame) {
+            const status = super.render(force || this.repaint, frame);
+            if (status !== core.NativeSessionRenderStatus.Skipped) this.repaint = false;
+            return status;
+        }
+    }
+    const session = new TerminalSession(stdout);
+    let renderer;
     try {
-        return bindOpenTui(core, renderer, events);
+        renderer = await core.createCliRenderer({
+            stdin, stdout, nativeSession: session,
+            screenMode: 'alternate-screen', backgroundColor: color.page,
+            consoleMode: 'disabled', useMouse: false, useKittyKeyboard: null,
+            exitOnCtrlC: false, exitSignals: [], debounceDelay: 40,
+        });
+        // OpenTUI handles SIGWINCH on process.stdout. Embedded terminals can
+        // also deliver their dimensions as stream events, especially on Windows.
+        if (stdout !== process.stdout || process.platform === 'win32') {
+            const onSize = () => {
+                if (stdout.columns > 0 && stdout.rows > 0) renderer.requestResize(stdout.columns, stdout.rows);
+            };
+            stdout.on('resize', onSize);
+            renderer.once('destroy', () => stdout.off('resize', onSize));
+        }
+        return bindOpenTui(core, renderer, events, session);
     } catch (error) {
-        renderer.destroy();
+        if (renderer) renderer.destroy();
+        else if (session.open) session.dispose();
         throw error;
     }
 }

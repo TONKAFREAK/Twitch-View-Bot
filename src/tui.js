@@ -90,6 +90,7 @@ class Tui {
         this.closed = false;
         this.createScreen = options.createScreen;
         this.screen = null;
+        this.repaintPending = false;
         this.onQuit = options.onQuit || (() => {});
         this.optionsSave = options.saveConfig || null;
         const refresh = () => this.scheduleRender();
@@ -127,7 +128,7 @@ class Tui {
         this.pendingRender.unref?.();
     }
 
-    render() {
+    render({ repaint = false } = {}) {
         if (this.closed || !this.screen) return;
         const width = Math.max(1, this.screen.width);
         const height = Math.max(1, this.screen.height);
@@ -151,7 +152,10 @@ class Tui {
                 ? renderSettings(snapshot.config, this.state, width, height)
                 : dashboard(snapshot, this.state, width, height);
         }
-        this.screen.draw(frame(lines, width, height));
+        const surface = modal?.type === 'setup' ? modal.setup.stage : modal || (this.splash ? 'splash' : view);
+        this.screen.draw(frame(lines, width, height), repaint || this.repaintPending || surface !== this.lastSurface);
+        this.lastSurface = surface;
+        this.repaintPending = false;
     }
 
     dismissSplash() {
@@ -176,7 +180,7 @@ class Tui {
         }
         const events = {
             input: chunk => { if (!this.closed) this.handleInput(chunk); },
-            resize: () => this.render(),
+            resize: () => this.render({ repaint: true }),
             paste: text => {
                 // A pasted shortcut must never act as a dashboard command or confirm a dialog.
                 if (this.closed || !['prompt', 'setup'].includes(this.state.modal?.type)) return;
@@ -187,7 +191,9 @@ class Tui {
         const attach = screen => {
             if (this.closed) return screen.destroy();
             this.screen = screen;
-            this.renderTimer = setInterval(() => this.render(), 500);
+            // Repair any output that bypassed the UI on the existing clock
+            // tick. Routine data changes still use cell diffs between ticks.
+            this.renderTimer = setInterval(() => this.render({ repaint: true }), 500);
             this.renderTimer.unref?.();
             this.render();
         };
@@ -215,6 +221,7 @@ class Tui {
         for (const [name, listener] of this.subscriptions) this.manager.off(name, listener);
         this.screen?.destroy();
         this.screen = null;
+        this.lastSurface = null;
     }
 
     openPrompt(modal) {
@@ -277,6 +284,9 @@ class Tui {
             this.onQuit();
             return;
         }
+        // Repair the whole viewport on interaction, including dialog edits
+        // and movement at a list boundary. scheduleRender coalesces key repeats.
+        this.repaintPending = true;
         if (this.state.modal?.type === 'setup') {
             this.handleSetupInput(text);
             return;
