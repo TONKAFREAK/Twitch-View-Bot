@@ -2,6 +2,8 @@
 
 > [!WARNING]
 > **Proxies are required to send more than 3 viewers.** This app only works for sending more than 3 viewers with proxies. Without proxies, the maximum it can send is **3 counted viewers** because Twitch limits counted viewers to about **3 per public IP**. All sessions without proxies share your direct IP. Add distinct HTTP/SOCKS proxies (roughly one per 3 sessions) on the **Add proxies** step at launch or in **Settings → Proxies**. HTTP/HTTPS proxies with username and password work in `host:port:user:pass`, `http://host:port:user:pass`, or `http://user:pass@host:port` format; authenticated SOCKS proxies are not supported.
+> [!IMPORTANT]
+> Needs residential proxies
 
 A local dashboard for monitoring Twitch playback sessions. Select a square in the heatmap to see what its browser tab is doing, when it was last checked, and how much video it has decoded.
 
@@ -10,9 +12,6 @@ A local dashboard for monitoring Twitch playback sessions. Select a square in th
 ![Tonka ViewBot showing 56 sessions in a color-coded heatmap, recent activity, playback details for the selected session, and memory usage](docs/dashboard.png)
 
 *Dashboard preview with sample data.*
-
-> [!IMPORTANT]
-> Twitch [prohibits fake engagement](https://help.twitch.tv/s/article/how-to-handle-view-follow-bots?language=en_US), including artificially inflating viewer counts. Use the app only for authorized testing. A **Playing** square means the browser observed video playback. Twitch reports one aggregate viewer count for the channel.
 
 ## Quick start
 
