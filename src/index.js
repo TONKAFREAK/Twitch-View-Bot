@@ -93,8 +93,8 @@ async function main(argv = process.argv.slice(2)) {
     let tui = null;
     let guiHandle = null;
     let guiMode = Boolean(args.gui);
-    let guiSeen = false;
     let shutdownPromise = null;
+    let shutdownTimeout = null;
     let lastPlainState = new Map();
     const guiDir = path.join(__dirname, 'gui');
 
@@ -165,7 +165,7 @@ async function main(argv = process.argv.slice(2)) {
 
     const shutdown = () => {
         if (!shutdownPromise) {
-            shutdownPromise = (async () => {
+            const work = (async () => {
                 if (viewerMonitor) {
                     try { viewerMonitor.close(); } catch {}
                     viewerMonitor = null;
@@ -187,7 +187,24 @@ async function main(argv = process.argv.slice(2)) {
                     statusServer = null;
                 }
                 try { await manager.close(); } catch {}
-            })();
+            })().catch((err) => {
+                console.warn(chalk.yellow(`Shutdown cleanup failed: ${err && err.message ? err.message : err}`));
+            });
+            // Never let a hung ChromeDriver/server keep the Node process alive.
+            shutdownPromise = Promise.race([
+                work,
+                new Promise((resolve) => {
+                    shutdownTimeout = setTimeout(() => {
+                        console.warn(chalk.yellow('Shutdown timed out after 15 seconds; exiting.'));
+                        resolve();
+                    }, 15000);
+                }),
+            ]).finally(() => {
+                if (shutdownTimeout) {
+                    clearTimeout(shutdownTimeout);
+                    shutdownTimeout = null;
+                }
+            });
         }
         return shutdownPromise;
     };
@@ -212,7 +229,11 @@ async function main(argv = process.argv.slice(2)) {
             onShutdown: () => {
                 shutdown().then(() => process.exit(0));
             },
-            onRequest: () => { guiSeen = true; },
+            // Closing the last GUI page/tab (including browser fallback)
+            // shuts the app down after a short reconnect grace period.
+            onGuiClosed: () => {
+                shutdown().then(() => process.exit(0));
+            },
         };
         let started = false;
         const configuredPort = manager.config.statusServer.port || 0;
@@ -230,16 +251,19 @@ async function main(argv = process.argv.slice(2)) {
         // The GUI always shows streamer onboarding first; wait for its config
         // patch before monitoring the previously saved channel or starting
         // sessions, so stale channel logs/counts never appear at launch.
-        guiHandle = launchGuiWindow(statusServer.url);
-        if (guiHandle.mode === 'app' && guiHandle.child) {
-            guiHandle.child.on('exit', () => {
-                if (!guiSeen || guiHandle?.exitedByUs) return;
+        const handle = launchGuiWindow(statusServer.url);
+        guiHandle = handle;
+        if (handle.mode === 'app' && handle.child && handle.managed) {
+            const stop = () => {
+                if (handle.exitedByUs) return;
                 shutdown().then(() => process.exit(0));
-            });
-        } else if (guiHandle.mode === 'browser') {
-            console.log(chalk.yellow('Opened the GUI in your default browser. Press Ctrl+C here to stop.'));
+            };
+            handle.child.once('exit', stop);
+            handle.child.once('error', stop);
+        } else if (handle.mode === 'browser') {
+            console.log(chalk.yellow('Opened the GUI in your default browser. Closing it or pressing Ctrl+C here stops the app.'));
         } else {
-            console.log(chalk.yellow('No browser executable was found. Open the GUI URL above in any browser. Press Ctrl+C here to stop.'));
+            console.log(chalk.yellow('No browser executable was found. Open the GUI URL above in any browser. Closing it or pressing Ctrl+C here stops the app.'));
         }
         manager.startMonitoring();
         const stopGui = () => { shutdown().then(() => process.exit(0)); };

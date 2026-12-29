@@ -100,7 +100,12 @@ function startStatusServer(manager, options = {}) {
     const onConfigSave = typeof options.onConfigSave === 'function' ? options.onConfigSave : null;
     const onShutdown = typeof options.onShutdown === 'function' ? options.onShutdown : null;
     const onRequest = typeof options.onRequest === 'function' ? options.onRequest : null;
+    const onGuiClosed = typeof options.onGuiClosed === 'function' ? options.onGuiClosed : null;
+    const guiCloseGraceMs = Number.isFinite(Number(options.guiCloseGraceMs)) ? Math.max(0, Number(options.guiCloseGraceMs)) : 8000;
     const clients = new Set();
+    const guiClients = new Set();
+    let guiCloseTimer = null;
+    let closed = false;
     const eventNames = ['session:add', 'session:update', 'session:remove', 'log', 'viewer:count', 'resources', 'summary', 'config'];
     const listeners = new Map();
 
@@ -112,7 +117,18 @@ function startStatusServer(manager, options = {}) {
         }
     };
 
-    const openEvents = (req, res) => {
+    const scheduleGuiClose = () => {
+        if (!onGuiClosed || closed || guiClients.size) return;
+        if (guiCloseTimer) clearTimeout(guiCloseTimer);
+        guiCloseTimer = setTimeout(() => {
+            guiCloseTimer = null;
+            if (closed || guiClients.size) return;
+            try { onGuiClosed(); } catch {}
+        }, guiCloseGraceMs);
+        guiCloseTimer.unref?.();
+    };
+
+    const openEvents = (req, res, isGui = false) => {
         res.writeHead(200, {
             'Content-Type': 'text/event-stream; charset=utf-8',
             'Cache-Control': 'no-cache, no-transform',
@@ -121,7 +137,22 @@ function startStatusServer(manager, options = {}) {
         });
         res.write(`event: snapshot\ndata: ${JSON.stringify(manager.getSnapshot())}\n\n`);
         clients.add(res);
-        req.on('close', () => clients.delete(res));
+        if (isGui) {
+            guiClients.add(res);
+            if (guiCloseTimer) clearTimeout(guiCloseTimer);
+            guiCloseTimer = null;
+        }
+        let removed = false;
+        const remove = () => {
+            if (removed) return;
+            removed = true;
+            clients.delete(res);
+            if (isGui) {
+                guiClients.delete(res);
+                scheduleGuiClose();
+            }
+        };
+        res.on('close', remove);
     };
 
     const server = http.createServer(async (req, res) => {
@@ -129,7 +160,11 @@ function startStatusServer(manager, options = {}) {
             try { onRequest(req); } catch {}
         }
         let pathname = '/';
-        try { pathname = new URL(req.url, 'http://localhost').pathname; } catch {}
+        let parsedUrl = null;
+        try {
+            parsedUrl = new URL(req.url, 'http://localhost');
+            pathname = parsedUrl.pathname;
+        } catch {}
         const method = req.method || 'GET';
 
         try {
@@ -138,7 +173,7 @@ function startStatusServer(manager, options = {}) {
                 return;
             }
             if (method === 'GET' && (pathname === '/events' || pathname === '/api/events')) {
-                openEvents(req, res);
+                openEvents(req, res, parsedUrl?.searchParams.get('client') === 'gui');
                 return;
             }
 
@@ -277,12 +312,18 @@ function startStatusServer(manager, options = {}) {
     });
 
     const close = async () => {
+        closed = true;
+        if (guiCloseTimer) {
+            clearTimeout(guiCloseTimer);
+            guiCloseTimer = null;
+        }
         clearInterval(heartbeat);
         for (const [event, listener] of listeners) manager.removeListener(event, listener);
         for (const response of clients) {
             try { response.end(); } catch {}
         }
         clients.clear();
+        guiClients.clear();
         await new Promise((resolve) => server.close(() => resolve()));
     };
 

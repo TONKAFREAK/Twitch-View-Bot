@@ -59,7 +59,7 @@ function launchDesktopWindow(url) {
         const child = spawn(browser, [desktop, `--tonka-url=${url}`, `--user-data-dir=${profileDir}`], {
             stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
         });
-        return { mode: 'app', browser, child, profileDir };
+        return { mode: 'app', managed: true, browser, child, profileDir };
     } catch {
         return null;
     }
@@ -89,7 +89,7 @@ function launchGuiWindow(url) {
         try {
             const child = spawn(browser, args, { detached: true, stdio: 'ignore' });
             child.unref();
-            return { mode: 'app', browser, child, profileDir };
+            return { mode: 'app', managed: false, browser, child, profileDir };
         } catch {
             // Fall back to the system browser below.
         }
@@ -104,9 +104,9 @@ function launchGuiWindow(url) {
             child = spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
         }
         child.unref();
-        return { mode: 'browser', browser: null, child, profileDir: null };
+        return { mode: 'browser', managed: false, browser: null, child, profileDir: null };
     } catch {
-        return { mode: 'none', browser: null, child: null, profileDir: null };
+        return { mode: 'none', managed: false, browser: null, child: null, profileDir: null };
     }
 }
 
