@@ -2,6 +2,7 @@
 
 > [!WARNING]
 > **Proxies are required to send more than 3 viewers.** This app only works for sending more than 3 viewers with proxies. Without proxies, the maximum it can send is **3 counted viewers** because Twitch limits counted viewers to about **3 per public IP**. All sessions without proxies share your direct IP. Add distinct HTTP/SOCKS proxies (roughly one per 3 sessions) on the **Add proxies** step at launch or in **Settings → Proxies**. HTTP/HTTPS proxies with username and password work in `host:port:user:pass`, `http://host:port:user:pass`, or `http://user:pass@host:port` format; authenticated SOCKS proxies are not supported.
+
 > [!IMPORTANT]
 > Needs residential proxies
 
