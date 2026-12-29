@@ -328,6 +328,87 @@ test('OpenTUI renders the GUI colors, reacts to keys, resizes and releases its r
     }
 });
 
+// Capturing the model misses this regression. A subprocess writing to the
+// console scrolls the real screen but leaves OpenTUI's cell cache intact.
+for (const mode of ['OpenTUI', 'ANSI']) {
+    test(mode + ' repaints the whole terminal after unrelated output and on view changes', async t => {
+        const { PassThrough } = require('node:stream');
+        const { EventEmitter } = require('node:events');
+        const { Tui } = require('../src/tui');
+        const { ansiScreen, openTuiScreen, nativeSupported } = require('../src/ui/terminalScreen');
+        if (mode === 'OpenTUI') {
+            if (!nativeSupported()) return t.skip('Native rendering unavailable');
+            try { require.resolve('@opentui/core'); } catch { return t.skip('Optional native dependency not installed'); }
+        }
+        t.mock.timers.enable({ apis: ['setInterval'] });
+        const stdin = new PassThrough();
+        const stdout = Object.assign(new PassThrough(), { columns: 80, rows: 24 });
+        let output = '';
+        stdout.setEncoding('utf8').on('data', chunk => { output += chunk; });
+        const manager = Object.assign(new EventEmitter(), {
+            config: snapshot.config,
+            getSnapshot: () => snapshot,
+            getSessionList: () => snapshot.sessions,
+        });
+        const open = mode === 'OpenTUI' ? openTuiScreen : ansiScreen;
+        const tui = new Tui(manager, {
+            splash: false, createScreen: async events => open(events, { stdin, stdout }),
+        });
+        const checkFrame = async (content, action) => {
+            await tui.screen.idle?.();
+            const sent = stripAnsi(output);
+            const heading = tui.state.modal?.title || 'Tonka ViewBot';
+            assert.ok(sent.includes(heading), 'missing heading on ' + tui.state.view);
+            assert.ok(sent.includes(content), 'missing body on ' + tui.state.view);
+            assert.ok(sent.includes(action), 'missing bottom row on ' + tui.state.view);
+        };
+        const paint = async (key, content, action) => {
+            stdout.write('\r\nExternal diagnostic\r\n');
+            output = '';
+            if (key) {
+                tui.handleInput(key);
+                tui.render();
+            } else {
+                t.mock.timers.tick(500);
+            }
+            await checkFrame(content, action);
+        };
+        try {
+            await tui.start();
+            await tui.screen.idle?.();
+            assert.ok(stripAnsi(output).includes('Tonka ViewBot'), 'initial frame');
+            await paint('s', 'Playback defaults', 'Edit');
+            await paint('\r', 'fixture_channel', 'Cancel');
+            await paint('z', 'fixture_channelz', 'Cancel');
+            await paint('\x1b', 'Playback defaults', 'Edit');
+            await paint('j', 'Playback defaults', 'Edit');
+            await paint('k', 'Playback defaults', 'Edit');
+            tui.state.settingsIndex = SETTINGS_FIELDS.length - 1;
+            await paint('', 'Status server port', 'Edit');
+            await paint('', 'Status server port', 'Edit');
+            await paint('j', 'Status server port', 'Edit'); // Already at the end.
+            await paint('s', 'Activity', 'Select');
+            await paint('j', 'Activity', 'Select');
+            await paint('h', 'Keyboard shortcuts', 'Back');
+            await paint('h', 'Activity', 'Select');
+            for (const [columns, rows] of [[153, 45], [80, 24]]) {
+                output = '';
+                Object.assign(stdout, { columns, rows });
+                stdout.emit('resize');
+                const checkSize = () => assert.deepEqual([tui.screen.width, tui.screen.height], [columns, rows]);
+                if (mode === 'OpenTUI') await t.waitFor(checkSize);
+                else checkSize();
+                await checkFrame('Activity', 'Select');
+            }
+        } finally {
+            tui.stop();
+            stdin.destroy();
+            stdout.destroy();
+        }
+        assert.equal(stdout.listenerCount('resize'), 0);
+    });
+}
+
 test('terminal setup renders the Add proxies stage after the session count', async () => {
     const setup = await TerminalSetup.open({
         history: { async read() { return []; }, async save() { return true; } },
