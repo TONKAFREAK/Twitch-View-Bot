@@ -2262,7 +2262,7 @@
 
     function connectStream() {
         if (state.sse) state.sse.close();
-        const es = new EventSource('/api/events');
+        const es = new EventSource('/api/events?client=gui');
         state.sse = es;
         es.onopen = () => { state.connected = true; };
         es.onerror = () => { state.connected = false; };

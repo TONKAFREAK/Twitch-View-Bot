@@ -1004,7 +1004,15 @@ class SessionManager extends EventEmitter {
             if (entry.bridge) {
                 try { await entry.bridge.close(); } catch {}
             }
-            try { await entry.driver.quit(); } catch {}
+            let timer = null;
+            try {
+                await Promise.race([
+                    Promise.resolve().then(() => entry.driver.quit()).catch(() => {}),
+                    new Promise((resolve) => { timer = setTimeout(resolve, 5000); }),
+                ]);
+            } finally {
+                if (timer) clearTimeout(timer);
+            }
         }));
         this.emit('closed');
     }

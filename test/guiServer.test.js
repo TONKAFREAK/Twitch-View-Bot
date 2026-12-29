@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const http = require('node:http');
 const EventEmitter = require('node:events');
 const { startStatusServer } = require('../src/statusServer');
 const { normalizeConfig, mergeConfig } = require('../src/config');
@@ -141,4 +142,60 @@ test('GUI server serves static files and full session/config control API', async
         fs.rmSync(guiDir, { recursive: true, force: true });
         fs.rmSync(path.join(os.tmpdir(), 'viewbot-outside-secret.txt'), { force: true });
     }
+});
+
+function openEvents(url) {
+    return new Promise((resolve, reject) => {
+        const request = http.get(url, (response) => {
+            assert.equal(response.statusCode, 200);
+            response.on('error', () => {});
+            response.once('data', () => resolve({ request, response }));
+        });
+        request.on('error', reject);
+    });
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('closing the last GUI event stream schedules shutdown while reconnects cancel it', async () => {
+    let closed = 0;
+    const server = await startStatusServer(fakeManager(), {
+        port: 0,
+        guiCloseGraceMs: 50,
+        onGuiClosed: () => { closed += 1; },
+    });
+    try {
+        // External event-stream clients (dashboards) do not count as the GUI.
+        const external = await openEvents(`${server.url}/api/events`);
+        external.response.destroy();
+        await delay(90);
+        assert.equal(closed, 0);
+
+        const first = await openEvents(`${server.url}/api/events?client=gui`);
+        first.response.destroy();
+        await delay(15);
+        const second = await openEvents(`${server.url}/api/events?client=gui`);
+        await delay(100);
+        assert.equal(closed, 0, 'a GUI reconnect within the grace period cancels shutdown');
+
+        second.response.destroy();
+        await delay(110);
+        assert.equal(closed, 1, 'closing the final GUI stream notifies the launcher');
+    } finally {
+        await server.close();
+    }
+});
+
+test('server shutdown cancels a pending GUI-close shutdown notification', async () => {
+    let closed = 0;
+    const server = await startStatusServer(fakeManager(), {
+        port: 0,
+        guiCloseGraceMs: 80,
+        onGuiClosed: () => { closed += 1; },
+    });
+    const gui = await openEvents(`${server.url}/api/events?client=gui`);
+    gui.response.destroy();
+    await server.close();
+    await delay(130);
+    assert.equal(closed, 0);
 });

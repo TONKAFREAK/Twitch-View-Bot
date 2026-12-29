@@ -33,7 +33,7 @@ node src/index.js -gui
 
 The desktop package uses Electron. On first launch it downloads the runtime if needed. Drag the top bar to move the window. Minimize, maximize, and close sit beside **Settings**. If you skip the desktop package, the launcher falls back to a browser with its own title bar.
 
-Close the desktop window or press **Ctrl+C** in the launching terminal to stop the app. If the dashboard opened in a regular browser tab, use **Ctrl+C**.
+Close the desktop window, close the last browser tab showing the dashboard, or press **Ctrl+C** in the launching terminal to stop the app. Closing the last GUI page stops the local server and every Chrome session; if a shutdown hangs, the app force-exits after 15 seconds.
 
 | Interface | Launch command |
 | --- | --- |
